@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self'; media-src 'self' blob: data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TrueSurround Studio</title>
+  <link rel="stylesheet" href="src/styles/studio.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">TS</span><div><strong>TrueSurround Studio</strong><small>VJDY Official Pictures</small></div></div>
+      <nav class="menu"><span>File</span><span>Edit</span><span>Track</span><span>Clip</span><span>View</span><span>Audio</span><span>Help</span></nav>
+      <div class="top-status"><span class="status-dot"></span> AUDIO ENGINE READY</div>
+    </header>
+
+    <section class="transport">
+      <div class="transport-actions">
+        <button id="stopBtn" class="transport-btn">■</button>
+        <button id="playBtn" class="transport-btn play">▶</button>
+        <button id="addAudioBtn" class="action-btn">＋ Audio Track</button>
+        <button id="addMidiBtn" class="action-btn">＋ MIDI Track</button>
+        <button id="importBtn" class="action-btn primary">Import Audio</button>
+      </div>
+      <div class="time-display"><small>POSITION</small><strong id="timeReadout">00:00.000</strong></div>
+      <div class="transport-meta"><span>48 kHz target</span><span>·</span><span>Multitrack session</span></div>
+    </section>
+
+    <main class="workspace">
+      <section class="timeline-panel">
+        <div class="timeline-toolbar">
+          <div><strong>ARRANGEMENT</strong><small id="sessionInfo">0 tracks · 0 clips</small></div>
+          <div class="zoom-controls"><button id="zoomOut">−</button><span id="zoomLabel">100 px/s</span><button id="zoomIn">＋</button></div>
+        </div>
+        <div class="timeline-scroll" id="timelineScroll">
+          <div class="timeline-content" id="timelineContent">
+            <div class="ruler" id="ruler"><div class="ruler-label">TIME</div></div>
+            <div id="trackList" class="track-list"></div>
+          </div>
+        </div>
+      </section>
+      <aside class="inspector">
+        <div class="inspector-heading">TRACK INSPECTOR</div>
+        <div id="inspectorContent" class="inspector-content">
+          <div class="empty-inspector"><div class="empty-icon">◈</div><strong>No track selected</strong><p>Select a track to edit its controls.</p></div>
+        </div>
+        <div class="inspector-footer"><span class="status-dot"></span> ENGINE ONLINE</div>
+      </aside>
+    </main>
+    <footer class="bottom-bar"><span>TRUE SURROUND ENGINE <b>·</b> WEB AUDIO / AUDIOWORKLET</span><span id="selectionStatus">No selection</span><span>SESSION: UNTITLED</span></footer>
+  </div>
+  <script src="src/renderer/app.js"></script>
+</body>
+</html>
