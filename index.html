@@ -1,55 +1,58 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self'; media-src 'self' blob: data:">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TrueSurround Studio</title>
-  <link rel="stylesheet" href="src/styles/studio.css">
-</head>
-<body>
-  <div class="app">
-    <header class="topbar">
-      <div class="brand"><span class="brand-mark">TS</span><div><strong>TrueSurround Studio</strong><small>VJDY Official Pictures</small></div></div>
-      <nav class="menu"><span>File</span><span>Edit</span><span>Track</span><span>Clip</span><span>View</span><span>Audio</span><span>Help</span></nav>
-      <div class="top-status"><span class="status-dot"></span> AUDIO ENGINE READY</div>
-    </header>
-
-    <section class="transport">
-      <div class="transport-actions">
-        <button id="stopBtn" class="transport-btn">■</button>
-        <button id="playBtn" class="transport-btn play">▶</button>
-        <button id="addAudioBtn" class="action-btn">＋ Audio Track</button>
-        <button id="addMidiBtn" class="action-btn">＋ MIDI Track</button>
-        <button id="importBtn" class="action-btn primary">Import Audio</button>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Digital TrueSurround Studio</title>
+    <link rel="stylesheet" href="truescene-component.css" />
+    <link rel="stylesheet" href="override.css" />
+    <link rel="stylesheet" href="material-controls.css" />
+    <link rel="stylesheet" href="material-slider.css" />
+    <link rel="stylesheet" href="material-textbox.css" />
+    <link rel="stylesheet" href="material-progress.css" />
+    <link rel="stylesheet" href="meters.css" />
+    <link rel="stylesheet" href="fonts.css" />
+  </head>
+  <body>
+    <div id="topbar">
+      <div class="group">
+        <button id="open">Open</button><button id="save">Save</button>
       </div>
-      <div class="time-display"><small>POSITION</small><strong id="timeReadout">00:00.000</strong></div>
-      <div class="transport-meta"><span>48 kHz target</span><span>·</span><span>Multitrack session</span></div>
-    </section>
-
-    <main class="workspace">
-      <section class="timeline-panel">
-        <div class="timeline-toolbar">
-          <div><strong>ARRANGEMENT</strong><small id="sessionInfo">0 tracks · 0 clips</small></div>
-          <div class="zoom-controls"><button id="zoomOut">−</button><span id="zoomLabel">100 px/s</span><button id="zoomIn">＋</button></div>
-        </div>
-        <div class="timeline-scroll" id="timelineScroll">
-          <div class="timeline-content" id="timelineContent">
-            <div class="ruler" id="ruler"><div class="ruler-label">TIME</div></div>
-            <div id="trackList" class="track-list"></div>
-          </div>
-        </div>
-      </section>
-      <aside class="inspector">
-        <div class="inspector-heading">TRACK INSPECTOR</div>
-        <div id="inspectorContent" class="inspector-content">
-          <div class="empty-inspector"><div class="empty-icon">◈</div><strong>No track selected</strong><p>Select a track to edit its controls.</p></div>
-        </div>
-        <div class="inspector-footer"><span class="status-dot"></span> ENGINE ONLINE</div>
-      </aside>
-    </main>
-    <footer class="bottom-bar"><span>TRUE SURROUND ENGINE <b>·</b> WEB AUDIO / AUDIOWORKLET</span><span id="selectionStatus">No selection</span><span>SESSION: UNTITLED</span></footer>
-  </div>
-  <script src="src/renderer/app.js"></script>
-</body>
+      <div class="group">
+        <button id="audio">Import audio</button
+        ><button id="midi">Import MIDI</button
+        ><button id="add">Add track</button>
+      </div>
+      <div class="group">
+        <button id="record" title="Record R">● Rec</button
+        ><button id="play">▶ Play</button><button id="stop">■ Stop</button>
+      </div>
+      <div id="clock">00:00.00</div>
+      <div class="group">
+        <button id="split">Split</button><button id="del">Delete</button
+        ><button id="snap" class="on">Snap</button>
+      </div>
+      <div class="group">
+        <button id="zout">Zoom −</button><button id="zin">Zoom +</button>
+      </div>
+      <div class="group"><button id="export">Export</button></div>
+    </div>
+    <div id="leftside"><div id="rack"></div></div>
+    <div id="stage"></div>
+    <div id="side"></div>
+    <footer id="status"></footer>
+    <div id="busy" class="progress indeterminate" hidden>
+      <div class="progress-bar"></div>
+    </div>
+    <script src="material-slider.js"></script>
+    <script src="ui.js"></script>
+    <script src="fx.js"></script>
+    <script src="project.js"></script>
+    <script src="extras.js"></script>
+    <script src="automation.js"></script>
+    <script src="buses.js"></script>
+    <script src="tempo.js"></script>
+    <script src="renderer.js"></script>
+    <script src="master.js"></script>
+    <script src="settings.js"></script>
+  </body>
 </html>

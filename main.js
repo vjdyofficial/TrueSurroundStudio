@@ -1,53 +1,100 @@
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
-const path = require("node:path");
-const fs = require("node:fs/promises");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  Menu,
+  nativeTheme,
+} = require("electron");
+let win;
+// accelerators are shown as tips only; renderer.js handles the keys
+const item = (label, accelerator, id) => ({
+  label,
+  accelerator,
+  registerAccelerator: false,
+  click: () => win.webContents.send("menu", id),
+});
+const sep = { type: "separator" };
+const menu = [
+  {
+    label: "File",
+    submenu: [
+      item("Open Project…", "CmdOrCtrl+O", "open"),
+      item("Save", "CmdOrCtrl+S", "save"),
+      item("Save As…", "CmdOrCtrl+Shift+S", "saveas"),
+      sep,
+      item("Import Audio…", "CmdOrCtrl+I", "audio"),
+      item("Import MIDI…", "CmdOrCtrl+M", "midi"),
+      item("Export…", "CmdOrCtrl+E", "export"),
+      sep,
+      item("Settings…", "CmdOrCtrl+,", "settings"),
+      sep,
+      { role: "quit" },
+    ],
+  },
+  {
+    label: "Edit",
+    submenu: [
+      item("Add Track", "CmdOrCtrl+T", "add"),
+      item("Copy", "CmdOrCtrl+C", "copy"),
+      item("Paste", "CmdOrCtrl+V", "paste"),
+      item("Split Clip", "S", "split"),
+      item("Delete Clip", "Delete", "del"),
+    ],
+  },
+  {
+    label: "Transport",
+    submenu: [
+      item("Play / Pause", "Space", "toggle"),
+      item("Stop", "Enter", "stop"),
+      item("Record", "R", "record"),
+    ],
+  },
+  {
+    label: "View",
+    submenu: [
+      item("Zoom In", "CmdOrCtrl+=", "zin"),
+      item("Zoom Out", "CmdOrCtrl+-", "zout"),
+      item("Toggle Snap", "N", "snap"),
+      sep,
+      { role: "toggleDevTools" },
+    ],
+  },
+];
 
-let mainWindow;
 
-function createWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1100,
-    minHeight: 700,
-    backgroundColor: "#171922",
-    title: "TrueSurround Studio",
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true
-    }
-  });
-
-  mainWindow.loadFile("index.html");
-}
 
 app.whenReady().then(() => {
-  ipcMain.handle("audio:open", async () => {
-    const result = await dialog.showOpenDialog(mainWindow, {
-      title: "Import audio",
-      properties: ["openFile", "multiSelections"],
-      filters: [
-        { name: "Audio", extensions: ["wav", "mp3", "flac", "ogg", "m4a", "aac", "aiff", "opus"] },
-        { name: "All files", extensions: ["*"] }
-      ]
-    });
-    if (result.canceled) return [];
-    return Promise.all(result.filePaths.map(async filePath => ({
-      name: path.basename(filePath),
-      path: filePath,
-      data: (await fs.readFile(filePath)).toString("base64")
-    })));
+  if (process.platform === "darwin") menu.unshift({ role: "appMenu" });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  win = new BrowserWindow({
+    title: "Digital TrueSurround Studio",
+    width: 1280,
+    height: 760,
+    icon: "icon.png",
+    backgroundColor: "#1e2024",
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
   });
-
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  win.loadFile("index.html");
+});
+ipcMain.handle("open", (e, o) => dialog.showOpenDialog(win, o));
+ipcMain.handle("save", (e, o) => dialog.showSaveDialog(win, o));
+let settingsWin = null;
+ipcMain.on("open-settings", () => {
+  if (settingsWin) return settingsWin.focus();
+  settingsWin = new BrowserWindow({
+    width: 460,
+    height: 400,
+    parent: win,
+    title: "Settings",
+    icon: "icon.png",
+    autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
   });
-
-  createWindow();
+  settingsWin.removeMenu();
+  settingsWin.loadFile("settings-window.html");
+  settingsWin.on("closed", () => (settingsWin = null));
 });
-
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
-});
+ipcMain.on("theme", (e, theme) => (nativeTheme.themeSource = theme));
+ipcMain.on("settings-changed", () => win.webContents.send("settings-changed"));
+app.on("window-all-closed", () => app.quit());

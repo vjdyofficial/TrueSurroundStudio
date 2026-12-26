@@ -1,0 +1,32 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Settings</title>
+<link rel="stylesheet" href="truescene-component.css"><link rel="stylesheet" href="material-controls.css">
+<style>body{display:block;margin:0;padding:20px;color:var(--text);background:var(--panel)}label{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:12px 0}select{width:230px}</style></head><body>
+<h4>Audio</h4>
+<label>Input device <select id="input"></select></label>
+<label>Output device <select id="output"></select></label>
+<label>Play while recording <input type="checkbox" class="switch" id="overdub"></label>
+<h4>Appearance</h4>
+<label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+<script>
+const { ipcRenderer } = require('electron');
+const settings = JSON.parse(localStorage.getItem('settings') || '{}');
+const $ = id => document.getElementById(id);
+function save() {
+  localStorage.setItem('settings', JSON.stringify(settings));
+  ipcRenderer.send('settings-changed');
+}
+(async () => {
+  // ask once so device names are visible
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  for (const [id, kind] of [['input', 'audioinput'], ['output', 'audiooutput']]) {
+    $(id).add(new Option('System default', ''));
+    devices.filter(d => d.kind === kind && d.deviceId !== 'default').forEach((d, i) => $(id).add(new Option(d.label || `Device ${i + 1}`, d.deviceId)));
+  }
+  for (const id of ['input', 'output', 'theme', 'overdub']) {
+    const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value';
+    if (settings[id] !== undefined) el[key] = settings[id];
+    el.onchange = () => { settings[id] = el[key]; save(); };
+  }
+})();
+</script></body></html>
