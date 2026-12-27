@@ -13,7 +13,7 @@ if (multi) { ctx.destination.channelCount = 8; ctx.destination.channelInterpreta
 const newTrack = () => ({ volume: 1, mode: 'pan', pan: 0, x: 0, y: 1, lfe: 0, out: 0, mute: false, solo: false,
   pitch: 0, tune: 440, name: '', color: '#34495e', in: 'auto', pair: 0, fx: [], wave: 'triangle', attack: 0.01, release: 0.2, clips: [] });
 let tracks = [newTrack()], cur = 0, sel = null, head = 0, playing = null;
-const clock = () => $('clock').textContent = String(Math.floor(head / 60)).padStart(2, '0') + ':' + (head % 60).toFixed(2).padStart(5, '0');
+let clock = () => $('clock').textContent = String(Math.floor(head / 60)).padStart(2, '0') + ':' + (head % 60).toFixed(2).padStart(5, '0');
 const status = t => $('status').textContent = t || `${head.toFixed(2)} s | Output: ${multi ? '8 channels' : 'stereo downmix'}`;
 const end = () => Math.max(0, ...tracks.flatMap(t => t.clips.map(c => c.start + c.dur)));
 
@@ -44,6 +44,8 @@ function makeBus(ac, stereo, made, live) {
 async function schedule(ac, from, stereo, live) {
   const nodes = [], mixers = [], made = new Map(), ready = tracker(ac), bus = makeBus(ac, stereo, made, live), sendTo = buildBuses(ac, made);
   const solo = tracks.some(t => t.solo);
+  await prepareMidi();
+  await prepareShifts();
   for (const t of tracks) for (const i of t.fx || []) i.values ||= {};
   const starts = [];
   let when = 0;
@@ -53,30 +55,39 @@ const av = ac.createGain();
     buildChain(ac, t.fx || [], input, made).connect(av).connect(vol);
     // order: effects, volume, pitch and tuning, then pan or surround routing
     const post = buildChain(ac, [
-      ...(t.pitch ? [{ type: 'PitchShift', values: { semitones: t.pitch } }] : []),
-      ...(t.tune && t.tune !== 440 ? [{ type: 'A4Tuning', values: { setFrequency: t.tune } }] : [])
+      ...(false ? [{ type: 'PitchShift', values: { semitones: t.pitch } }] : []),
+      ...(false ? [{ type: 'A4Tuning', values: { setFrequency: t.tune } }] : [])
     ], vol, made);
     sendTo.forEach((node, i) => {
       if (!t.sends?.[i]) return;
       const send = ac.createGain(); send.gain.value = t.sends[i];
-      post.connect(send).connect(node);
+      if (master.buses[i].raw) { // before volume and pan; mute and solo still apply
+        if (t.mute || (tracks.some(x => x.solo) && !t.solo)) send.gain.value = 0;
+        av.connect(send).connect(node);
+      } else post.connect(send).connect(node);
     });
+    const direct = ac.createGain();
+    direct.gain.value = t.directOff ? 0 : 1;
+    post.connect(direct);
     let apply;
-    if (t.mode === 'pair') {
+    if ((t.mode === 'original' || t.mode === 'surround') && window.routeSurround) {
+      vol.channelCountMode = 'max'; // keep the source channels
+      apply = routeSurround(ac, t, direct, bus);
+    } else if (t.mode === 'pair') {
       const two = ac.createGain(), s = ac.createChannelSplitter(2);
       two.channelCount = 2; two.channelCountMode = 'explicit';
-      post.connect(two).connect(s);
+      direct.connect(two).connect(s);
       const first = PAIRS[t.pair || 0][0];
       s.connect(bus, 0, first); s.connect(bus, 1, first + 1);
       apply = () => {};
     } else if (t.mode === 'pan') {
       const p = ac.createStereoPanner(), s = ac.createChannelSplitter(2);
-      post.connect(p).connect(s); s.connect(bus, 0, 0); s.connect(bus, 1, 1);
+      direct.connect(p).connect(s); s.connect(bus, 0, 0); s.connect(bus, 1, 1);
       apply = () => { if (!points(t, 'pan').length) p.pan.value = t.pan; };
       if (points(t, 'pan').length) starts.push(() => schedAuto(p.pan, points(t, 'pan'), from, when));
     } else {
       vol.channelCount = 1; vol.channelCountMode = 'explicit';
-      const g = CH.map((_, i) => { const n = ac.createGain(); post.connect(n).connect(bus, 0, i); return n; });
+      const g = CH.map((_, i) => { const n = ac.createGain(); direct.connect(n).connect(bus, 0, i); return n; });
       apply = () => gains(t).forEach((v, i) => g[i].gain.value = v);
     }
     const mix = () => { apply(); vol.gain.value = t.mute || (tracks.some(x => x.solo) && !t.solo) ? 0 : points(t, 'volume').length ? 1 : t.volume; };
@@ -85,23 +96,32 @@ const av = ac.createGain();
     starts.push(() => { for (const c of t.clips) {
       if (c.start + c.dur <= from) continue;
       const skip = Math.max(0, from - c.start), at = when + Math.max(0, c.start - from);
-      if (c.notes) {
+      if (c.notes && instrumentOf(t) !== 'osc') {
+        const s = ac.createBufferSource();
+        s.buffer = shifted(rendered.get(midiKey(t, c)), 1, ratioOf(t)); s.connect(input);
+        s.start(at, c.offset + skip, c.dur - skip); nodes.push(s);
+      } else if (c.notes) {
         const lo = c.offset + skip, hi = c.offset + c.dur;
         for (const n of c.notes) {
           if (n.t + n.d <= lo || n.t >= hi) continue;
           const a = at + Math.max(0, n.t - lo), z = at + Math.min(hi, n.t + n.d) - lo;
           const o = ac.createOscillator(), e = ac.createGain(), peak = n.v * 0.25;
           const top = Math.min(a + t.attack, z);
-          o.type = t.wave; o.frequency.value = 440 * 2 ** ((n.n - 69) / 12);
+          o.frequency.value = (t.tune || 440) * 2 ** ((t.pitch || 0) / 12) * 2 ** ((n.n - 69) / 12);
           e.gain.setValueAtTime(0, a);
           e.gain.linearRampToValueAtTime(peak, top);
           e.gain.setValueAtTime(peak, z);
           e.gain.linearRampToValueAtTime(0, z + t.release);
-          o.connect(e).connect(input); o.start(a); o.stop(z + t.release); nodes.push(o);
+          e.connect(input);
+          for (const l of layersOf(t).filter(l => l.on)) {
+            const osc = ac.createOscillator(), g = ac.createGain();
+            osc.type = l.wave; osc.frequency.value = o.frequency.value; osc.detune.value = l.detune; g.gain.value = l.level;
+            osc.connect(g).connect(e); osc.start(a); osc.stop(z + t.release); nodes.push(osc);
+          }
         }
       } else {
         const s = ac.createBufferSource();
-        s.buffer = cache.get(c.file);
+        s.buffer = shifted(sourceOf(c), c.speed || 1, ratioOf(t));
         if (!t.in || t.in === 'auto') s.connect(input);
         else {
           const picks = t.in.split('-').map(n => n - 1);
@@ -116,7 +136,10 @@ const av = ac.createGain();
   for (const m of made.values()) await m.start();
   when = live ? ac.currentTime + 0.1 : 0;
   starts.forEach(f => f());
-  return { when, bus, nodes, mixers, made, ready };
+  mixers.push(...(ac.busMixers || []).splice(0));
+  (ac.jobs || []).splice(0).forEach(f => f(from, when));
+  if (points(master, 'volume').length && !(live && recorder)) schedAuto(ac.masterOut.gain, points(master, 'volume'), from, when);
+  return { out: ac.masterOut, when, bus, nodes, mixers, made, ready };
 }
 
 function parseMidi(b) {
@@ -127,19 +150,21 @@ function parseMidi(b) {
   p = 10; const count = u(2), div = u(2);
   if (div & 0x8000) throw new Error('SMPTE timed MIDI is not supported');
   p = 8 + b.readUInt32BE(4);
-  const tempos = [[0, 500000]], parts = [];
+  const tempos = [[0, 500000]], parts = [], events = [];
   for (let k = 0; k < count; k++) {
     p += 4; const len = u(4), stop = p + len;
-    let tick = 0, run = 0; const open = {}, notes = [];
+    let tick = 0, run = 0; const open = {}, notes = [], programs = {};
     while (p < stop) {
       tick += vlq();
       let s = b[p] & 128 ? b[p++] : run;
       if (s === 0xff) { const type = b[p++], l = vlq(); if (type === 0x51) tempos.push([tick, b.readUIntBE(p, 3)]); p += l; continue; }
       if (s === 0xf0 || s === 0xf7) { const l = vlq(); p += l; continue; }
       run = s; const hi = s >> 4, d1 = b[p++], d2 = hi === 12 || hi === 13 ? 0 : b[p++];
+      if (hi === 12) programs[s & 15] = d1;
+      if (hi === 11) events.push({ tick, ch: s & 15, c: d1, v: d2 });
       if (hi !== 8 && hi !== 9) continue;
       const key = (s & 15) + ':' + d1;
-      if (hi === 9 && d2) (open[key] ||= []).push({ on: tick, v: d2 / 127 });
+      if (hi === 9 && d2) (open[key] ||= []).push({ on: tick, v: d2 / 127, ch: s & 15, p: programs[s & 15] || 0 });
       else { const n = open[key]?.shift(); if (n) notes.push({ ...n, off: tick, n: d1 }); }
     }
     p = stop; if (notes.length) parts.push(notes);
@@ -150,12 +175,15 @@ function parseMidi(b) {
     for (const [at, t] of tempos) { if (at > tick) break; s += (at - last) * us; last = at; us = t; }
     return (s + (tick - last) * us) / div / 1e6;
   };
-  return parts.map(x => x.map(n => ({ n: n.n, v: n.v, t: sec(n.on), d: sec(n.off) - sec(n.on) })));
+  parts.cc = () => events.map(e => ({ t: sec(e.tick), ch: e.ch, c: e.c, v: e.v }));
+  const out = parts.map(x => x.map(n => ({ ch: n.ch, p: n.p, n: n.n, v: n.v, t: sec(n.on), d: sec(n.off) - sec(n.on) })));
+  out.cc = parts.cc();
+  return out;
 }
 
 let token = 0;
 function free(p) {
-  p.nodes.forEach(n => n.stop()); p.bus.disconnect();
+  p.nodes.forEach(n => n.stop()); p.bus.disconnect(); p.out?.disconnect();
   p.made.forEach(({ fx }) => (fx.destroy || fx.dispose)?.call(fx));
 }
 function playLabel(on) { $('play').innerHTML = on ? '❚❚ Pause' : '▶ Play'; }
@@ -166,14 +194,14 @@ function stop() {
 }
 async function play() {
   stop(); const mine = token; await ctx.resume();
-  if (head >= end()) head = 0;
+  if (head >= end() && !recorder) head = 0;
   const from = head, me = await schedule(ctx, from, !multi, true);
   if (mine !== token) return free(me);
   playing = me; playLabel(true);
   requestAnimationFrame(function tick() {
     if (playing !== me) return;
     head = from + Math.max(0, ctx.currentTime - me.when);
-    if (head >= end()) stop();
+    if (head >= end() && !recorder) stop();
     moveHead();
     if (playing) requestAnimationFrame(tick);
   });
@@ -195,7 +223,8 @@ function draw(el, c) {
     for (const n of c.notes) g.fillRect((n.t - t0) * k, H * (1 - n.n / 128), Math.max(1, Math.min(n.d, c.offset + c.dur - n.t) * k), 2 * dpr);
     return;
   }
-  const buf = cache.get(c.file), lane = H / buf.numberOfChannels, step = buf.sampleRate / k;
+  const buf = bufferOf(c); if (!buf) return;
+  const lane = H / buf.numberOfChannels, step = buf.sampleRate / k;
   for (let ch = 0; ch < buf.numberOfChannels; ch++) {
     const d = buf.getChannelData(ch), mid = lane * (ch + 0.5);
     for (let x = 0; x < cv.width; x++) {
@@ -206,7 +235,8 @@ function draw(el, c) {
     }
   }
 }
-const gridStep = () => { const { beat, bar } = tempo(); return [beat / 4, beat, bar, bar * 2, bar * 4, bar * 8, bar * 16].find(s => s * PX >= 45) || bar * 32; };
+let gridStep = () => { const { beat, bar } = tempo(); return [beat / 4, beat, bar, bar * 2, bar * 4, bar * 8, bar * 16].find(s => s * PX >= 45) || bar * 32; };
+const rulerStep = gridStep;
 function snapTime(time, skip) {
   if (!snap) return Math.max(0, time);
   const s = gridStep(), points = [Math.round(time / s) * s, head];
@@ -215,7 +245,7 @@ function snapTime(time, skip) {
   return Math.max(0, Math.abs(best - time) * PX <= 8 ? best : time);
 }
 function redraw() {
-  const ruler = $('ruler'), view = $('stage'), s = gridStep();
+  const ruler = $('ruler'), view = $('stage'), s = rulerStep();
   ruler.querySelectorAll('span').forEach(e => e.remove());
   for (let i = Math.floor(view.scrollLeft / PX / s); i * s * PX < view.scrollLeft + view.clientWidth; i++) {
     const mark = document.createElement('span');
@@ -236,7 +266,7 @@ function zoom(factor, x = $('stage').clientWidth / 2) {
 function trim(e, el, c, side) {
   e.stopPropagation();
   const grip = e.target, x = e.clientX, { start, offset, dur } = c;
-  const length = c.notes ? Infinity : cache.get(c.file).duration;
+  const length = c.notes ? Infinity : bufferOf(c).duration;
   let changed = false;
   sel = c; grip.setPointerCapture(e.pointerId);
   grip.onpointermove = v => {
@@ -330,7 +360,7 @@ function panel() {
     <label>Input routing <select id="tin"></select></label><small id="chinfo"></small>
     <label>Pitch shift <output style="float:right">${t.pitch} st</output><input type="range" data-k="pitch" data-unit="st" min="-12" max="12" step="1" value="${t.pitch}"></label>
     <label>Tuning (A4) <output style="float:right">${t.tune} Hz</output><input type="range" data-k="tune" data-unit="Hz" min="415" max="465" step="1" value="${t.tune}"></label></details><details open>${summary('output', `Output, Track ${cur + 1}`)}${slider('volume', 'Volume', 0, 1.5)}
-    ${select('mode', 'Routing', [['pan', 'Stereo pan'], ['surround', 'Surround panner'], ['pair', '2 channels to a pair'], ['specific', 'Specific channel']])}
+    ${select('mode', 'Routing', [['pan', 'Stereo pan'], ['surround', 'Surround panner'], ['pair', '2 channels to a pair'], ['specific', 'Specific channel'], ['original', 'Original (1 to 1)']])}
     ${t.mode === 'pan' ? slider('pan', 'Pan', -1, 1) : ''}
     ${t.mode === 'pair' ? select('pair', 'Pair', PAIRS.map((p, i) => [i, p[1]])) : ''}
     ${t.mode === 'specific' ? select('out', 'Channel', CH.map((n, i) => [i, n])) : ''}
@@ -359,8 +389,10 @@ function panel() {
   $('tname').value = t.name || ''; $('tname').onchange = e => { t.name = e.target.value.trim(); render(); };
   $('tcolor').value = t.color || '#34495e'; $('tcolor').onchange = e => { t.color = e.target.value; render(); };
   sendsPanel(t);
+  instrumentPanel(t);
+  window.surroundPanel?.(t);
   const pad = $('pad');
-  if (!pad) return;
+  if (!pad || pad.classList.contains('radar')) return;
   const dot = () => { $('dot').style.left = 50 + t.x * 50 + '%'; $('dot').style.top = 50 - t.y * 50 + '%'; };
   const move = e => {
     const r = pad.getBoundingClientRect(), clamp = v => Math.max(-1, Math.min(1, v));
@@ -375,7 +407,7 @@ function panel() {
 const pick = (name, extensions) => ipcRenderer.invoke('open', { properties: ['openFile'], filters: [{ name, extensions }] });
 
 async function importAudio() {
-  const r = await pick('Audio', ['wav', 'mp3', 'flac', 'ogg', 'm4a']);
+  const r = await pick('Audio', ['wav', 'mp3', 'flac', 'ogg', 'm4a', 'webm', 'aac', 'opus', 'aiff', 'aif', 'aifc', 'caf', 'alac', 'wma', 'mp4', '3gp', 'amr', 'ac3', 'dts', 'dsd', 'pcm']);
   if (r.canceled) return;
   const file = r.filePaths[0]; await getBuffer(file);
   tracks[cur].clips.push({ file, name: path.basename(file), start: head, offset: 0, dur: cache.get(file).duration });
@@ -439,7 +471,7 @@ function rack() {
   renderBuses();
   const t = busView >= 0 ? master.buses[busView] : masterView ? master : tracks[cur], box = $('rack');
   t.fx ||= [];
-  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option>${Object.keys(FX).filter(n => n !== 'PitchShift' && n !== 'A4Tuning').map(n => `<option>${n}</option>`).join('')}</select>`;
+  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option>${Object.keys(FX).filter(n => n !== 'A4Tuning').map(n => `<option>${n}</option>`).join('')}</select>`;
   const restart = () => { const was = playing; stop(); rack(); if (was) run(play)(); };
   $('addfx').onchange = e => { t.fx.push({ type: e.target.value, values: {} }); restart(); };
   t.fx.forEach((item, i) => {

@@ -1,7 +1,7 @@
 // icon file names in icons/monosource (rename here to match your files)
 const ICONS = { open: 'folder', save: 'save', audio: 'audio', midi: 'midi', add: 'add', play: 'play', stop: 'stop',
   split: 'split', del: 'delete', snap: 'grid', zout: 'zoom-out', zin: 'zoom-in', export: 'export',
-  track: 'tune', output: 'surround', instrument: 'piano', effect: 'effect' };
+  new: 'new', undo: 'undo', redo: 'redo', track: 'tune', output: 'surround', instrument: 'piano', effect: 'effects' };
 const icon = key => `<img src="icons/monosource/${ICONS[key]}.svg" class="tint" alt="" onerror="this.remove()">`;
 const summary = (key, title) => `<summary>${icon(key)}<b>${title}</b></summary>`;
 const TIPS = { open: 'Open Ctrl+O', save: 'Save Ctrl+S', audio: 'Import audio Ctrl+I', midi: 'Import MIDI Ctrl+M', add: 'Add track Ctrl+T',

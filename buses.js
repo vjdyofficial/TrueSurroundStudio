@@ -37,9 +37,14 @@ function buildBuses(ac, made) {
   return (master.buses || []).map(b => {
     b.fx.forEach(i => i.values ||= {});
     const input = ac.createGain(), level = ac.createGain();
-    input.channelCount = 2; input.channelCountMode = 'explicit';
+    // grid and original keep all 8 channels, the other modes take stereo
+    const wide = b.raw || b.mode === 'grid' || b.mode === 'original';
+    input.channelCount = wide ? 8 : 2; input.channelCountMode = 'explicit';
+    if (wide) input.channelInterpretation = 'discrete';
+    if (regionOf(b)) return input; // runs on the master instead
     level.gain.value = b.volume;
-    buildChain(ac, b.fx, input, made).connect(level).connect(ac.fxSum);
+    buildChain(ac, b.fx, input, made).connect(level);
+    if (window.routeBus) routeBus(ac, b, level); else level.connect(ac.fxSum);
     return input;
   });
 }

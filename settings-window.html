@@ -1,32 +1,290 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Settings</title>
-<link rel="stylesheet" href="truescene-component.css"><link rel="stylesheet" href="material-controls.css">
-<style>body{display:block;margin:0;padding:20px;color:var(--text);background:var(--panel)}label{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:12px 0}select{width:230px}</style></head><body>
-<h4>Audio</h4>
-<label>Input device <select id="input"></select></label>
-<label>Output device <select id="output"></select></label>
-<label>Play while recording <input type="checkbox" class="switch" id="overdub"></label>
-<h4>Appearance</h4>
-<label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-<script>
-const { ipcRenderer } = require('electron');
-const settings = JSON.parse(localStorage.getItem('settings') || '{}');
-const $ = id => document.getElementById(id);
-function save() {
-  localStorage.setItem('settings', JSON.stringify(settings));
-  ipcRenderer.send('settings-changed');
-}
-(async () => {
-  // ask once so device names are visible
-  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); } catch {}
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  for (const [id, kind] of [['input', 'audioinput'], ['output', 'audiooutput']]) {
-    $(id).add(new Option('System default', ''));
-    devices.filter(d => d.kind === kind && d.deviceId !== 'default').forEach((d, i) => $(id).add(new Option(d.label || `Device ${i + 1}`, d.deviceId)));
-  }
-  for (const id of ['input', 'output', 'theme', 'overdub']) {
-    const el = $(id), key = el.type === 'checkbox' ? 'checked' : 'value';
-    if (settings[id] !== undefined) el[key] = settings[id];
-    el.onchange = () => { settings[id] = el[key]; save(); };
-  }
-})();
-</script></body></html>
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Settings</title>
+    <link rel="stylesheet" href="truescene-component.css" />
+    <link rel="stylesheet" href="material-controls.css" />
+    <style>
+      body {
+        display: block;
+        height: 100vh;
+        overflow: auto;
+        box-sizing: border-box;
+        margin: 0;
+        color: var(--text);
+        background: var(--panel);
+      }
+      label {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: center;
+      }
+      select {
+        width: 230px;
+      }
+
+      main {
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+        overflow-y: auto;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      .settings-head {
+        margin: 0 0 12px;
+      }
+
+      .settings-head p {
+        margin: 4px 0 0;
+        color: var(--muted);
+      }
+
+      .settings-group {
+        display: grid;
+        gap: 8px;
+        padding: 10px 12px 12px;
+      }
+
+      .settings-group h2 {
+        margin: 0 0 4px;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+      }
+      .setting-row {
+        display: grid;
+        grid-template-columns: minmax(200px, 1fr) minmax(180px, 260px);
+        align-items: center;
+        gap: 12px;
+        min-height: 34px;
+      }
+      .setting-row > span {
+        color: var(--muted);
+      }
+      .setting-row select {
+        width: 100%;
+      }
+      .setting-row .switch {
+        justify-self: end;
+      }
+      .factory-reset {
+        border-color: color-mix(in srgb, #d94b70 58%, var(--line));
+      }
+      .factory-reset p {
+        margin: 0 0 4px;
+        color: var(--muted);
+      }
+      #factoryResetButton {
+        justify-self: start;
+        border-color: #d94b70;
+        color: #e56b89;
+      }
+      #settingsStatus {
+        min-height: 18px;
+        color: var(--muted);
+      }
+      @media (max-width: 560px) {
+        body {
+          padding: 10px;
+        }
+        .setting-row {
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="settings-group" data-s="preview">
+        <h4>Audio</h4>
+        <label
+          >Input device
+          <select id="input"></select
+        ></label>
+        <label
+          >Output device
+          <select id="output"></select
+        ></label>
+        <label
+          >Play while recording
+          <input type="checkbox" class="switch" id="overdub"
+        /></label>
+        <h4>Timeline</h4>
+        <label
+          >Timecode
+          <select id="timecode">
+            <option value="default">Default</option>
+            <option value="hours">With hours</option>
+            <option value="isdbt">ISDB-T (29.97 drop frame)</option>
+            <option value="smpte">SMPTE (30 fps)</option>
+            <option value="fps">HH:MM:SS:FRAMES</option>
+            <option value="ms">Milliseconds</option>
+            <option value="frames">Frames</option>
+            <option value="beats">Beats</option>
+          </select></label
+        >
+        <label
+          >Frame rate
+          <select id="fps">
+            <option>30</option>
+            <option>24</option>
+            <option>25</option>
+            <option>60</option>
+          </select></label
+        >
+        <label
+          >Snap to
+          <select id="grid">
+            <option value="auto">Auto</option>
+            <option value="bar">Bar</option>
+            <option value="beat">Beat</option>
+            <option value="half">1/2 beat</option>
+            <option value="quarter">1/4 beat</option>
+            <option value="second">Second</option>
+            <option value="frame">Frame</option>
+          </select></label
+        >
+        <label
+          >Default SoundFont
+          <select id="soundfont">
+            <option value="">Automatic</option>
+          </select></label
+        >
+        <h4>Metering and channels</h4>
+        <label
+          >Meter mode
+          <select id="meter">
+            <option value="peak">Peak dB</option>
+            <option value="rms">RMS dB</option>
+            <option value="lufs">LUFS</option>
+            <option value="youtube">YouTube</option>
+            <option value="disney">Disney</option>
+          </select></label
+        >
+        <label
+          >Surround format
+          <select id="surround">
+            <option value="7.1">7.1</option>
+            <option value="5.1">5.1</option>
+          </select></label
+        >
+        <h4>Recording</h4>
+        <label
+          >Format
+          <select id="recFormat">
+            <option value="wav">WAV</option>
+            <option value="flac">FLAC</option>
+            <option value="mp3">MP3</option>
+            <option value="ogg">OGG</option>
+            <option value="m4a">M4A</option>
+            <option value="webm">WEBM</option>
+          </select></label
+        >
+        <label
+          >Sample rate
+          <select id="recRate">
+            <option value="48000">48000 Hz</option>
+            <option value="44100">44100 Hz</option>
+            <option value="96000">96000 Hz</option>
+          </select></label
+        >
+        <label
+          >Quality (WAV, FLAC)
+          <select id="recQuality">
+            <option value="s24">24 bit</option>
+            <option value="s16">16 bit</option>
+          </select></label
+        >
+        <label
+          >Bitrate (MP3, OGG, M4A)
+          <select id="recBitrate">
+            <option value="320">320 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="128">128 kbps</option>
+          </select></label
+        >
+        <h4>Appearance</h4>
+        <label
+          >Theme
+          <select id="theme">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select></label
+        >
+      </section>
+    </main>
+    <script>
+      const { ipcRenderer } = require("electron");
+      const settings = JSON.parse(localStorage.getItem("settings") || "{}");
+      const $ = (id) => document.getElementById(id);
+      function save() {
+        localStorage.setItem("settings", JSON.stringify(settings));
+        ipcRenderer.send("settings-changed");
+      }
+      (async () => {
+        // ask once so device names are visible
+        try {
+          (await navigator.mediaDevices.getUserMedia({ audio: true }))
+            .getTracks()
+            .forEach((t) => t.stop());
+        } catch {}
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        for (const [id, kind] of [
+          ["input", "audioinput"],
+          ["output", "audiooutput"],
+        ]) {
+          $(id).add(new Option("System default", ""));
+          devices
+            .filter((d) => d.kind === kind && d.deviceId !== "default")
+            .forEach((d, i) =>
+              $(id).add(new Option(d.label || `Device ${i + 1}`, d.deviceId)),
+            );
+        }
+        try {
+          for (const f of require("fs")
+            .readdirSync(require("path").join(__dirname, "soundfonts"))
+            .filter((f) => /\.sf[23]$/i.test(f)))
+            $("soundfont").add(new Option(f, f));
+        } catch {}
+        for (const id of [
+          "input",
+          "output",
+          "theme",
+          "overdub",
+          "timecode",
+          "fps",
+          "grid",
+          "soundfont",
+          "meter",
+          "surround",
+          "recFormat",
+          "recRate",
+          "recQuality",
+          "recBitrate",
+        ]) {
+          const el = $(id),
+            key = el.type === "checkbox" ? "checked" : "value";
+          if (settings[id] !== undefined) el[key] = settings[id];
+          el.onchange = () => {
+            settings[id] = el[key];
+            save();
+          };
+        }
+      })();
+    </script>
+  </body>
+</html>

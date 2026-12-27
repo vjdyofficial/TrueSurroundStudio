@@ -9,7 +9,10 @@ function masterStrip(ac, bus, made, live) {
   const sum = ac.createGain(); // tracks and effects track returns meet here
   sum.channelCount = 8; sum.channelCountMode = 'explicit'; sum.channelInterpretation = 'discrete';
   bus.connect(sum); ac.fxSum = sum;
-  buildChain(ac, master.fx, sum, made).connect(out);
+  let node = sum;
+  for (const b of master.buses || []) if (regionOf(b)) node = adjust(ac, node, b, made);
+  buildChain(ac, master.fx, node, made).connect(out);
+  ac.masterOut = out;
   out.gain.value = master.volume;
   if (live) { out.connect(meterBus); ac.masterGain = out; }
   return out;

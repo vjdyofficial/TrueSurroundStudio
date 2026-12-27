@@ -55,10 +55,17 @@ function buildChain(ac, list, source, made) {
     const input = ac.createGain(), output = ac.createGain();
     node.connect(input);
     let fx;
-    if (item.type === 'PitchShift') { fx = new C(ac); input.connect(fx); fx.connect(output); }
+    const surround = typeof master !== 'undefined' && list === master.fx;
+    if (item.type === 'StereoImager') { // mono is copied to both sides on tracks
+      input.channelCount = surround ? 8 : 2; input.channelCountMode = 'explicit';
+      if (surround) input.channelInterpretation = 'discrete';
+    }
+    if (item.type === 'NoiseReduction') { fx = new C(ac, output, surround ? 8 : 2); input.connect(fx); }
+    else if (item.type === 'PitchShift') { fx = new C(ac); input.connect(fx); fx.connect(output); }
     else if (item.type === 'ReverseStereo') { fx = new C(ac, 2); input.connect(fx.input); fx.connect(output); fx.reverse(true); }
     else fx = new C(ac, input, output);
     const start = async () => {
+      if (item.type === 'NoiseReduction') await fx.ready;
       if (item.type === 'A4Tuning') await fx.init();
       (fx.Unbypass || fx.unbypass)?.call(fx);
       for (const p of params) if (item.values[p[0]] !== undefined) setParam(fx, p[0], item.values[p[0]]);
@@ -73,7 +80,11 @@ function buildChain(ac, list, source, made) {
 const INTEGER = ['enableDelay', 'echoes', 'voices', 'stages', 'setCycleBeats', 'setBpm'];
 const stepFor = (k, min, max) => INTEGER.includes(k) ? 1 : (max - min) > 100 ? 1 : .001;
 function formatParam(v, unit = '') {
+  if (unit === 'gain') return v <= 0.001 ? '-60.0 dB' : (20 * Math.log10(v)).toFixed(1) + ' dB';
   if (unit === '%') return Math.round(v * 100) + ' %';
   if (unit === 'clip') return (-100 + v * 100).toFixed(0) + ' dB';
   return +v.toFixed(2) + (unit ? ' ' + unit : '');
 }
+// volume-like effect parameters read in decibels
+for (const [, , params] of Object.values(FX))
+  for (const p of params) if (p[5] === '%' && /^(setDry|setWet|wet|mix|setDelayGain|set\w+Output)$/.test(p[0])) p[5] = 'gain';

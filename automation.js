@@ -28,6 +28,15 @@ function autoRow(t, width) {
   };
   svg.onpointerdown = e => {
     let p = list[e.target.dataset.i];
+    if (e.shiftKey) {
+      // shift-click a point to type its time and value
+      if (p) form('Automation point', [['t', 'Time (s)', 'number', +p.t.toFixed(3)], ['v', `Value (${min} to ${max})`, 'number', +p.v.toFixed(3)]]).then(r => {
+        if (!r) return;
+        p.t = Math.max(0, Number(r.t) || 0); p.v = Math.max(min, Math.min(max, Number(r.v) || 0));
+        list.sort((a, b) => a.t - b.t); paint(); refresh();
+      });
+      return;
+    }
     if (!p) { p = read(e); list.push(p); list.sort((a, b) => a.t - b.t); }
     svg.setPointerCapture(e.pointerId); paint();
     svg.onpointermove = m => { Object.assign(p, read(m)); list.sort((a, b) => a.t - b.t); paint(); };

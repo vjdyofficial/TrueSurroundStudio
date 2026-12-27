@@ -1,12 +1,114 @@
 /* gainmeter_db and analog VU, taken from the SoundEffects Studio styles */
-.db8{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;height:170px;margin:6px 0}
-.gainmeter_db{position:relative;background:linear-gradient(to top,#4fffae,#fdd446,#ff4c96);overflow:hidden}
-.gainmeter_db i{position:absolute;left:0;right:0;top:20px;height:calc(100% - 20px);background:#101214}
-.gainmeter_db::before{content:attr(data-labelshorten);position:absolute;top:0;left:0;right:0;height:20px;line-height:20px;text-align:center;font-size:10px;background:var(--panel);z-index:1}
-.vumeter_container{display:flex;gap:3px;border-radius:8px;overflow:hidden;border:1.5px solid var(--line)}
-.vumeter_wrapper{position:relative;width:100%;aspect-ratio:2/1;overflow:hidden;background:#e9dcc0 url("images/system/vu-meter-bg.svg") no-repeat;background-size:contain}
-.vumeter_wrapper::after{content:"Peak";position:absolute;bottom:4px;right:6px;font:600 10px monospace;color:#000;padding-right:3px;border-right:10px solid #4b131d;z-index:3}
-.vumeter_wrapper[data-peaking=true]::after{border-right-color:#d21b3b}
-.needle{position:absolute;bottom:4px;left:calc(50% - 1px);width:2px;height:75%;background:linear-gradient(#555 25%,#292929 85%,transparent 85%);transform-origin:bottom center;transform:rotate(-45deg);transition:transform .3s cubic-bezier(0,0,0,1);z-index:1}
-.needlesupport{position:absolute;inset:0;background:url("images/system/vu-meter-fg.svg") no-repeat;background-size:contain;z-index:2}
-#tempo{display:flex;gap:4px;align-items:center}#tempo input{width:58px}#barpos{font:600 14px ui-monospace,monospace;min-width:56px}
+.db8 {
+    display: grid;
+    grid-template-columns: repeat(8,1fr);
+    gap: 2px;
+    height: 170px;
+    margin: 6px 0
+}
+
+.gainmeter_db {
+    position: relative;
+    background: linear-gradient(to top,#4fffae,#fdd446,#ff4c96);
+    overflow: hidden;
+}
+
+.gainmeter_db i {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 20px;
+    height: calc(100% - 20px);
+    border: 1.5px solid var(--line);
+    background: #101214
+}
+
+.gainmeter_db::before {
+    content: attr(data-labelshorten);
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 20px;
+    line-height: 20px;
+    text-align: center;
+    font-size: 10px;
+    background: var(--panel);
+    z-index: 1
+}
+
+.vumeter_container {
+    display: flex;
+    gap: 4px;
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 8px;
+}
+
+.vumeter_wrapper {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 2/1;
+    overflow: hidden;
+    background: url("images/system/vu-meter-bg.svg") no-repeat;
+    background-size: contain
+}
+
+.vumeter_wrapper::after {
+    content: "PEAK";
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    height: 10px;
+    font: 600 10px 'Roboto Mono', monospace;
+    color: #000;
+    line-height: 12px;
+    padding-right: 3px;
+    border-right: 10px solid #4b131d;
+    z-index: 3
+}
+
+.vumeter_wrapper[data-peaking=true]::after {
+    border-right-color: #d21b3b
+}
+
+.needle {
+    position: absolute;
+    bottom: 4px;
+    left: calc(50% - 1px);
+    width: 2px;
+    height: 75%;
+    background: linear-gradient(#555 25%,#292929 85%,transparent 85%);
+    transform-origin: bottom center;
+    transform: rotate(-45deg);
+    transition: transform .3s cubic-bezier(0,0,0,1);
+    z-index: 1
+}
+
+.needlesupport {
+    position: absolute;
+    inset: 0;
+    background: url("images/system/vu-meter-fg.svg") no-repeat;
+    background-size: contain;
+    z-index: 2
+}
+
+#tempo {
+    display: flex;
+    gap: 4px;
+    align-items: center
+}
+
+#tempo input {
+    width: 75px;
+    font-family: "Roboto Mono", monospace;
+}
+
+#barpos {
+    font: 600 14px "Roboto Mono",monospace;
+    min-width: 56px
+}
+
+#clock {
+    font-family: "Roboto Mono", monospace;
+}
