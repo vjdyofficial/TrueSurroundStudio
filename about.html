@@ -39,7 +39,7 @@
               <p class="mns-text-opacity50 mns-text-small">
                 Make things possible.
               </p>
-              <h4>@vjdyofficial</h4>
+              <h4><a href="https://github.com/vjdyofficial" target="_blank" rel="noopener">@vjdyofficial</a></h4>
             </div>
           </span>
         </div>
@@ -67,9 +67,9 @@
 
         <hr />
         <div>
-          <h4>Electron <span id="electronVersion"></span></h4>
-          <h4>Chromium <span id="chromeVersion"></span></h4>
-          <h4>Node.js <span id="nodeVersion"></span></h4>
+          <h4><a href="https://www.electronjs.org/" target="_blank" rel="noopener">Electron</a> <span id="electronVersion"></span></h4>
+          <h4><a href="https://www.chromium.org/" target="_blank" rel="noopener">Chromium</a> <span id="chromeVersion"></span></h4>
+          <h4><a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a> <span id="nodeVersion"></span></h4>
         </div>
 
         <hr />
@@ -486,10 +486,55 @@
 
         <hr />
         <div>
-          <h1>Node.js Runtime Libraries</h1>
-          <h2>in node-modules</h2>
+          <h1>Runtime Libraries and Tools</h1>
+          <p class="mns-text-opacity50 mns-text-small">
+            Direct dependencies in this build. Each has its own license; the
+            Studio's Apache-2.0 license does not replace those terms.
+          </p>
         </div>
         <div class="components">
+          <span class="monosource_span">
+            <img src="images/colored-icons/node.svg" width="24px" height="24px" alt="" />
+            <hr class="spacerelement" />
+            <div>
+              <strong><a href="https://www.electronjs.org/" target="_blank" rel="noopener">Electron</a></strong>
+              <p class="mns-text-opacity50 mns-text-small">Desktop application runtime based on Chromium and Node.js. MIT license.</p>
+              <a href="https://github.com/electron/electron/blob/main/LICENSE" target="_blank" rel="noopener">Project and license</a>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <img src="images/colored-icons/node.svg" width="24px" height="24px" alt="" />
+            <hr class="spacerelement" />
+            <div>
+              <strong><a href="https://github.com/spessasus/spessasynth_lib" target="_blank" rel="noopener">spessasynth_lib</a></strong>
+              <p class="mns-text-opacity50 mns-text-small">SoundFont/DLS MIDI synthesis library. Apache-2.0 license.</p>
+              <a href="https://github.com/spessasus/spessasynth_lib/blob/master/LICENSE" target="_blank" rel="noopener">Project and license</a>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <img src="images/colored-icons/ffmpeg.svg" width="24px" height="24px" alt="" />
+            <hr class="spacerelement" />
+            <div>
+              <strong><a href="https://github.com/eugeneware/ffmpeg-static" target="_blank" rel="noopener">ffmpeg-static / FFmpeg</a></strong>
+              <p class="mns-text-opacity50 mns-text-small">The ffmpeg-static npm wrapper is GPL-3.0-or-later. The FFmpeg binary is used for audio conversion and processing; its applicable terms depend on the exact build configuration, so review the build and notices.</p>
+              <a href="https://ffmpeg.org/legal.html" target="_blank" rel="noopener">FFmpeg legal information</a>
+              <span> · </span>
+              <a href="https://github.com/eugeneware/ffmpeg-static/blob/master/LICENSE" target="_blank" rel="noopener">ffmpeg-static license</a>
+            </div>
+          </span>
+          <span class="monosource_span">
+            <img src="images/colored-icons/node.svg" width="24px" height="24px" alt="" />
+            <hr class="spacerelement" />
+            <div>
+              <strong><a href="https://www.electron.build/" target="_blank" rel="noopener">electron-builder</a></strong>
+              <p class="mns-text-opacity50 mns-text-small">Application packaging and installer tooling. MIT license.</p>
+              <a href="https://github.com/electron-userland/electron-builder/blob/master/LICENSE" target="_blank" rel="noopener">Project and license</a>
+            </div>
+          </span>
+        </div>
+        <details>
+          <summary>Older package references (not current direct dependencies)</summary>
+          <div class="components">
           <span class="monosource_span">
             <img
               alt="reference"
@@ -577,6 +622,7 @@
           </span>
         </div>
 
+        </details>
         <hr />
         <div>
           <h1>Color Module Libraries</h1>
@@ -715,6 +761,60 @@
         </div>
 
         <hr />
+        <h1>Bundled SoundFont Banks and Creator Profiles</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          Names, creators, and copyright notices below come from each bank's
+          embedded metadata. A credit is not a grant of rights: licenses vary,
+          and complete source/license information was not included with every
+          bank. Confirm the original terms before redistributing a bank or using
+          its samples outside this application.
+        </p>
+        <ul class="credit-list">
+          <li><a href="https://schristiancollins.com/generaluser.php" target="_blank" rel="noopener">GeneralUser GS 2.0.2</a> — S. Christian Collins; embedded metadata says © 1997–2025. Creator page includes the bank and terms.</li>
+          <li><a href="https://musescore.org/en/handbook/4/soundfonts-and-sfz-files" target="_blank" rel="noopener">MuseScore General</a> — metadata credits Frank Wen, Michael Cowgill, and S. Christian Collins and refers to a separate MIT license file; that license file was not found beside this copy.</li>
+          <li><a href="https://www.google.com/search?q=FluidR3Mono+GM+SoundFont+Frank+Wen+Michael+Cowgill" target="_blank" rel="noopener">FluidR3Mono GM</a> — metadata credits Frank Wen and Michael Cowgill, © 2000–2016, and explicitly says not to redistribute samples. The referenced license is not bundled here.</li>
+          <li><a href="https://www.google.com/search?q=NitroShoe+Roland+SC-55+SoundFont+2.0.1" target="_blank" rel="noopener">NitroShoe's Roland SC-55 SoundFont 2.0.1</a> — metadata credits NitroShoe; the SoundFont is marked CC BY 4.0, while samples are identified as © Roland Corporation. Review the creator's source and <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0 terms</a> before reuse.</li>
+          <li><a href="https://www.google.com/search?q=Chippy+Bank+SoundFont+Brian+Salter" target="_blank" rel="noopener">Chippy Bank</a> — metadata credits Brian Salter and Beatnik © 2001 and says “BSD License”; license text and original source are not bundled.</li>
+          <li><a href="https://www.google.com/search?q=Fluent+Sequencer+SoundFont+Alan+WL+Chan" target="_blank" rel="noopener">Fluent Sequencer</a> — metadata credits Alan WL Chan (1996) and says the bank is free to use and distribute; verify the original terms and source before redistribution.</li>
+          <li><a href="https://www.google.com/search?q=%22Charlie+Bank%22+SoundFont+Aleksi+Eeben+Nokia" target="_blank" rel="noopener">Charlie Bank</a> — metadata credits Aleksi Eeben and states © 2003–2004 Nokia; described as a factory sound bank for Nokia products.</li>
+          <li><a href="https://www.google.com/search?q=%22Idefix+Bank%22+SoundFont+Beatnik+Nokia" target="_blank" rel="noopener">Idefix Bank</a> — metadata credits Brian Salter and Aleksi Eeben and states © 2001–2004 Beatnik and Nokia.</li>
+          <li><a href="https://www.google.com/search?q=%22Large+Bank%22+SoundFont+Brian+Salter+Nokia" target="_blank" rel="noopener">Large Bank</a> — metadata credits Brian Salter and states © 2001 Nokia.</li>
+          <li><a href="https://www.google.com/search?q=%22Lloyd+Bank%22+SoundFont+Aleksi+Eeben+Nokia" target="_blank" rel="noopener">Lloyd Bank</a> — metadata credits Aleksi Eeben and states © 2005 Nokia.</li>
+          <li><a href="https://www.google.com/search?q=%22Mango+Bank%22+SoundFont+Nokia" target="_blank" rel="noopener">Mango Bank</a> — metadata credits Brian Salter, Markus Castren, and Jussi Salonen and states © 2002–2003 Nokia.</li>
+          <li><a href="https://www.google.com/search?q=%22Tongbao+Bank%22+SoundFont+Aleksi+Eeben+Nokia" target="_blank" rel="noopener">Tongbao Bank</a> — metadata credits Aleksi Eeben and states © 2003–2004 Nokia.</li>
+          <li><a href="https://www.google.com/search?q=%22Nokia+S30%22+SoundFont" target="_blank" rel="noopener">Nokia S30</a> — metadata names “SynthFont Viena” as creator and copyright holder; no separate license was present in the bundled asset.</li>
+          <li><a href="https://www.google.com/search?q=%22Nokia+S40+3rd+edition%22+SoundFont" target="_blank" rel="noopener">Nokia S40 3rd Edition</a> — metadata credits MIDAPMI++ and describes a Nokia Audio Suite source; no separate license was present in the bundled asset.</li>
+          <li><a href="https://www.google.com/search?q=%22Series+60+5th+Edition%22+GM+SoundFont+Nokia" target="_blank" rel="noopener">Series60 5th Edition GM SF2</a> — metadata credits MIDAPMI and states © Nokia Corporation, all rights reserved.</li>
+          <li><a href="https://www.google.com/search?q=%22SNokia+1250%22+SoundFont" target="_blank" rel="noopener">SNokia 1250</a> — metadata names the bank “SumterNokia 1250 SF2” but does not include creator or license details.</li>
+          <li><a href="https://www.google.com/search?q=SONiVOX+EAS+GM+Wavetable+SoundFont" target="_blank" rel="noopener">SONiVOX EAS Android</a> — metadata credits Sonic Network, Inc. and states © 1993 Sonic Network, Inc., all rights reserved. No redistribution license was included with the bank.</li>
+        </ul>
+
+        <hr />
+        <h1>Bundled Fonts, Icons, and Copyright</h1>
+        <p class="mns-text-opacity50 mns-text-small">
+          Font and icon files are separate works with their own owners and
+          licenses; they are not automatically covered by the Studio's
+          Apache-2.0 source license. Use the upstream links for the applicable
+          notices and terms. Several locally bundled font files do not include
+          their original license notices in this repository.
+        </p>
+        <ul class="credit-list">
+          <li><a href="https://fonts.google.com/specimen/Roboto" target="_blank" rel="noopener">Roboto</a>, <a href="https://fonts.google.com/specimen/Roboto+Mono" target="_blank" rel="noopener">Roboto Mono</a>, <a href="https://fonts.google.com/specimen/Inconsolata" target="_blank" rel="noopener">Inconsolata</a>, <a href="https://fonts.google.com/noto" target="_blank" rel="noopener">Noto Sans/Serif (including CJK)</a>, <a href="https://fonts.google.com/specimen/Shantell+Sans" target="_blank" rel="noopener">Shantell Sans</a>, and <a href="https://github.com/googlefonts/noto-emoji" target="_blank" rel="noopener">Noto Color Emoji</a> — Google Fonts families/projects; check each upstream page for its specific license and notices.</li>
+          <li><a href="https://github.com/adobe-fonts/source-sans" target="_blank" rel="noopener">Source Sans Pro</a> — Adobe; SIL Open Font License 1.1. See the <a href="https://github.com/adobe-fonts/source-sans/blob/release/LICENSE.md" target="_blank" rel="noopener">copyright and license notice</a>.</li>
+          <li><a href="https://github.com/keshikan/DSEG" target="_blank" rel="noopener">DSEG display fonts</a> — DSEG 7/14 segment and weather families by keshikan; SIL Open Font License 1.1. See the license information in the <a href="https://github.com/keshikan/DSEG/blob/master/README.md" target="_blank" rel="noopener">project README</a>.</li>
+          <li><a href="https://fonts.google.com/icons" target="_blank" rel="noopener">Material Symbols</a> — Google icon font; see Google's current license and attribution terms.</li>
+          <li>Other locally referenced faces include Google Sans Flex, One UI Sans, Roboto Smooth, Datatype, backend-utf-symbol, and Monosource Iconset. Their original notices are not all present here; see the <a href="https://fonts.google.com/" target="_blank" rel="noopener">Google Fonts catalog</a> and <a href="https://developer.samsung.com/one-ui" target="_blank" rel="noopener">Samsung One UI</a> information for applicable ownership and terms. Monosource Iconset is a VJDY Official Pictures asset.</li>
+        </ul>
+        <p class="mns-text-opacity50 mns-text-small">
+          Digital TrueSurround Studio source code is licensed under
+          <a href="https://www.apache.org/licenses/LICENSE-2.0" target="_blank" rel="noopener">Apache License 2.0</a>.
+          Studio names, logos, and VJDY Official Pictures branding remain the
+          property of VJDY Official Pictures; third-party assets retain their
+          respective copyrights and terms. View the
+          <a href="https://github.com/vjdyofficial/TrueSurroundStudio" target="_blank" rel="noopener">source repository</a>.
+        </p>
+
+        <hr />
         <h1>License</h1>
         <code id="license"> </code>
 
@@ -723,10 +823,6 @@
           <h2>MADE WITH LOVE IN THE PHILIPPINES!</h2>
           <h3>&copy; VJDY Official Pictures, All Rights Reserved.</h3>
         </div>
-        <h3>
-          VJDY FM, Sound Effects Studio and its logo are owned by VJDY Official
-          Pictures.
-        </h3>
         <h3>Node.js and its logo are owned by OpenJS Foundation.</h3>
       </div>
     </div>

@@ -84,3 +84,20 @@ h4 {
     display: block;
   }
 }
+
+.about .credit-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.45;
+}
+
+.about .credit-list li {
+  overflow-wrap: anywhere;
+}
+
+.about a {
+  color: #dfff93;
+  text-underline-offset: 2px;
+}
