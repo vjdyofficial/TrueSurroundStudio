@@ -42,14 +42,8 @@ function row(head, width, height) {
   return el;
 }
 
-function labelRow(width) {
-  const lane = row('Labels<br><small>double-click to add</small>', width, 34).querySelector('.lane');
-  lane.ondblclick = e => {
-    if (e.target !== lane) return;
-    const start = snapTime(e.offsetX / PX);
-    labels().push({ id: 'l' + Date.now(), name: 'Label ' + (labels().length + 1), start, end: start + tempo().bar });
-    render();
-  };
+function populateLabels(lane) {
+  lane.querySelectorAll('.label').forEach(el => el.remove());
   for (const l of labels()) {
     const el = lane.appendChild(document.createElement('div'));
     el.className = 'label'; el.textContent = l.name;
@@ -66,11 +60,24 @@ function labelRow(width) {
         else { l.start = snapTime(start + d); l.end = l.start + end - start; }
         el.style.left = l.start * PX + 'px'; el.style.width = (l.end - l.start) * PX + 'px';
       };
-      el.onpointerup = () => { el.onpointermove = null; if (moved) { render(); refresh(); } };
+      el.onpointerup = () => { el.onpointermove = null; if (moved) { populateLabels(lane); refresh(); } };
     };
-    el.ondblclick = async () => { const r = await form('Rename label', [['name', 'Name', 'text', l.name]]); if (r?.name) { l.name = r.name; render(); } };
-    el.oncontextmenu = e => { e.preventDefault(); master.labels = labels().filter(x => x !== l); (master.buses || []).forEach(b => { if (b.link === l.id) b.link = 'send'; }); render(); refresh(); };
+    el.ondblclick = async e => { e.stopPropagation(); const r = await form('Rename label', [['name', 'Name', 'text', l.name]]); if (r?.name) { l.name = r.name; populateLabels(lane); } };
+    el.oncontextmenu = e => { e.preventDefault(); master.labels = labels().filter(x => x !== l); (master.buses || []).forEach(b => { if (b.link === l.id) b.link = 'send'; }); populateLabels(lane); refresh(); };
   }
+}
+
+function labelRow(width) {
+  const el = row('Labels<br><small>double-click to add</small>', width, 34);
+  el.classList.add('labelrow');
+  const lane = el.querySelector('.lane');
+  lane.ondblclick = e => {
+    if (e.target !== lane) return;
+    const start = snapTime(e.offsetX / PX);
+    labels().push({ id: 'l' + Date.now(), name: 'Label ' + (labels().length + 1), start, end: start + tempo().bar });
+    populateLabels(lane);
+  };
+  populateLabels(lane);
 }
 
 function effectRows(width) {
@@ -92,7 +99,8 @@ function effectRows(width) {
 
 function masterRow(width) {
   master.lane = 'volume';
-  const el = autoRow(master, width);
+  const el = autoRow(master, width, master.height || 60);
+  el.classList.add('masterrow');
   el.querySelector('.head').innerHTML = '<button>Master</button><br><small>volume</small>';
   el.querySelector('button').onclick = () => { masterView = true; busView = -1; rack(); };
   $('stage').appendChild(el);
@@ -100,10 +108,10 @@ function masterRow(width) {
 
 const renderTracks = render;
 render = function () {
-  const view = $('stage'), top = view.scrollTop;
+  const view = $('stage'), top = view.scrollTop, left = view.scrollLeft;
   renderTracks();
   const width = $('ruler').style.width;
   labelRow(width); effectRows(width); masterRow(width);
-  view.scrollTop = top; moveHead();
+  view.scrollTop = top; view.scrollLeft = left; moveHead();
 };
 render();

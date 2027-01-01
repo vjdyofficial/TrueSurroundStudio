@@ -7,12 +7,39 @@ let PX = 50, snap = true;
 const PAIRS = [[0, 'L / R (1-2)'], [2, 'C / LFE (3-4)'], [4, 'BL / BR (5-6)'], [6, 'SL / SR (7-8)']];
 const CH = ['L', 'R', 'C', 'LFE', 'BL', 'BR', 'SL', 'SR'];
 const POS = [[-1, 1], [1, 1], [0, 1], null, [-1, -1], [1, -1], [-1, 0], [1, 0]];
-const ctx = new AudioContext(), cache = new Map();
+const ctx = new AudioContext({ latencyHint: 'balanced' }), cache = new Map(); // bigger buffer, fewer underruns
 let multi = ctx.destination.maxChannelCount >= 8;
 if (multi) { ctx.destination.channelCount = 8; ctx.destination.channelInterpretation = 'discrete'; }
-const newTrack = () => ({ volume: 1, mode: 'pan', pan: 0, x: 0, y: 1, lfe: 0, out: 0, mute: false, solo: false,
-  pitch: 0, tune: 440, name: '', color: '#34495e', in: 'auto', pair: 0, fx: [], wave: 'triangle', attack: 0.01, release: 0.2, clips: [] });
-let tracks = [newTrack()], cur = 0, sel = null, head = 0, playing = null;
+let trackKind = t => {
+  if (t?.kind && ['mono', 'stereo', 'multi', 'midi'].includes(t.kind)) return t.kind;
+  if (t?.clips?.some(c => c.notes)) return 'midi';
+  if (t?.mode === 'original' || t?.mode === 'surround') return 'multi';
+  return 'stereo';
+};
+const KIND_META = {
+  mono: { label: 'Mono', icon: 'monoch', channels: 1 },
+  stereo: { label: 'Stereo', icon: 'stereoch', channels: 2 },
+  multi: { label: 'Multichannel', icon: '71ch', channels: 8 },
+  midi: { label: 'MIDI', icon: 'midi', channels: 2 }
+};
+const newTrack = (kind = 'stereo') => ({
+  kind,
+  volume: 1,
+  mode: kind === 'multi' ? 'surround' : 'pan',
+  pan: 0, x: 0, y: 1, lfe: 0, out: 0, mute: false, solo: false,
+  pitch: 0, tune: 440, name: '', color: kind === 'midi' ? '#4f5d95' : kind === 'mono' ? '#2e6f5e' : kind === 'multi' ? '#7a4b6e' : '#34495e',
+  in: kind === 'mono' ? '1' : 'auto', pair: 0, fx: [], wave: 'triangle', attack: 0.01, release: 0.2, clips: []
+});
+let propsOpen = false;
+function setPropsOpen(open) {
+  propsOpen = !!open;
+  document.body.classList.toggle('props-hidden', !propsOpen);
+  const btn = $('props');
+  if (btn) btn.classList.toggle('on', propsOpen);
+  if (propsOpen && typeof panel === 'function') panel();
+}
+document.body.classList.add('props-hidden');
+let tracks = [newTrack('stereo')], cur = 0, sel = null, head = 0, playing = null;
 let clock = () => $('clock').textContent = String(Math.floor(head / 60)).padStart(2, '0') + ':' + (head % 60).toFixed(2).padStart(5, '0');
 const status = t => $('status').textContent = t || `${head.toFixed(2)} s | Output: ${multi ? '8 channels' : 'stereo downmix'}`;
 const end = () => Math.max(0, ...tracks.flatMap(t => t.clips.map(c => c.start + c.dur)));
@@ -42,17 +69,32 @@ function makeBus(ac, stereo, made, live) {
 }
 
 async function schedule(ac, from, stereo, live) {
-  const nodes = [], mixers = [], made = new Map(), ready = tracker(ac), bus = makeBus(ac, stereo, made, live), sendTo = buildBuses(ac, made);
+  const nodes = [], cleanups = [], mixers = [], made = new Map(), ready = tracker(ac), bus = makeBus(ac, stereo, made, live), sendTo = buildBuses(ac, made);
   const solo = tracks.some(t => t.solo);
-  await prepareMidi();
+  // Live playback plays SoundFont MIDI note-by-note in real time; offline export still renders fully
+  if (!live) await prepareMidi();
   await prepareShifts();
   for (const t of tracks) for (const i of t.fx || []) i.values ||= {};
   const starts = [];
   let when = 0;
   for (const t of tracks) {
+    const kind = trackKind(t);
     const input = ac.createGain(), vol = ac.createGain();
-const av = ac.createGain();
+    const av = ac.createGain();
+    if (kind === 'mono') { input.channelCount = 1; input.channelCountMode = 'explicit'; }
+    else if (kind === 'stereo' || kind === 'midi') { input.channelCount = 2; input.channelCountMode = 'explicit'; }
+    else { input.channelCount = 8; input.channelCountMode = 'explicit'; input.channelInterpretation = 'discrete'; }
     buildChain(ac, t.fx || [], input, made).connect(av).connect(vol);
+    // Live real-time SoundFont MIDI track (single shared synth; rendered audio plays instead if cached!)
+    const hasUnrenderedSf = live && trackKind(t) === 'midi' && instrumentOf(t) !== 'osc' &&
+      t.clips.some(c => c.notes?.length && !rendered.has(midiKey(t, c)) && !(c.file && cache.has(c.file)));
+    if (hasUnrenderedSf) {
+      const entry = await getLiveSynth(t);
+      if (entry) {
+        attachLiveSynth(entry, input);
+        starts.push(() => cleanups.push(startLiveMidiTrack(entry, t, from, when)));
+      }
+    }
     // order: effects, volume, pitch and tuning, then pan or surround routing
     const post = buildChain(ac, [
       ...(false ? [{ type: 'PitchShift', values: { semitones: t.pitch } }] : []),
@@ -97,8 +139,12 @@ const av = ac.createGain();
       if (c.start + c.dur <= from) continue;
       const skip = Math.max(0, from - c.start), at = when + Math.max(0, c.start - from);
       if (c.notes && instrumentOf(t) !== 'osc') {
+        const key = midiKey(t, c);
+        const buf = (c.file && cache.has(c.file)) ? cache.get(c.file) : rendered.get(key);
+        if (live && !buf) continue; // un-rendered clips play live via shared synth
+        if (!buf) continue;
         const s = ac.createBufferSource();
-        s.buffer = shifted(rendered.get(midiKey(t, c)), 1, ratioOf(t)); s.connect(input);
+        s.buffer = shifted(buf, 1, ratioOf(t)); s.connect(fadeGain(ac, c, input, at, skip));
         s.start(at, c.offset + skip, c.dur - skip); nodes.push(s);
       } else if (c.notes) {
         const lo = c.offset + skip, hi = c.offset + c.dur;
@@ -122,11 +168,12 @@ const av = ac.createGain();
       } else {
         const s = ac.createBufferSource();
         s.buffer = shifted(sourceOf(c), c.speed || 1, ratioOf(t));
-        if (!t.in || t.in === 'auto') s.connect(input);
+        const faded = fadeGain(ac, c, input, at, Math.max(0, from - c.start));
+        if (!t.in || t.in === 'auto') s.connect(faded);
         else {
           const picks = t.in.split('-').map(n => n - 1);
           const split = ac.createChannelSplitter(8), join = ac.createChannelMerger(picks.length);
-          s.connect(split); picks.forEach((ch, i) => split.connect(join, ch, i)); join.connect(input);
+          s.connect(split); picks.forEach((ch, i) => split.connect(join, ch, i)); join.connect(faded);
         }
         s.start(at, c.offset + skip, c.dur - skip); nodes.push(s);
       }
@@ -139,7 +186,7 @@ const av = ac.createGain();
   mixers.push(...(ac.busMixers || []).splice(0));
   (ac.jobs || []).splice(0).forEach(f => f(from, when));
   if (points(master, 'volume').length && !(live && recorder)) schedAuto(ac.masterOut.gain, points(master, 'volume'), from, when);
-  return { out: ac.masterOut, when, bus, nodes, mixers, made, ready };
+  return { out: ac.masterOut, when, bus, nodes, cleanups, mixers, made, ready };
 }
 
 function parseMidi(b) {
@@ -160,7 +207,11 @@ function parseMidi(b) {
       if (s === 0xff) { const type = b[p++], l = vlq(); if (type === 0x51) tempos.push([tick, b.readUIntBE(p, 3)]); p += l; continue; }
       if (s === 0xf0 || s === 0xf7) { const l = vlq(); p += l; continue; }
       run = s; const hi = s >> 4, d1 = b[p++], d2 = hi === 12 || hi === 13 ? 0 : b[p++];
-      if (hi === 12) programs[s & 15] = d1;
+      if (hi === 12) {
+        programs[s & 15] = d1;
+        events.push({ tick, type: 'program', ch: s & 15, v: d1 });
+      }
+      if (hi === 14) events.push({ tick, type: 'pitch', ch: s & 15, v: (d2 << 7) | d1 });
       if (hi === 11) events.push({ tick, ch: s & 15, c: d1, v: d2 });
       if (hi !== 8 && hi !== 9) continue;
       const key = (s & 15) + ':' + d1;
@@ -175,7 +226,7 @@ function parseMidi(b) {
     for (const [at, t] of tempos) { if (at > tick) break; s += (at - last) * us; last = at; us = t; }
     return (s + (tick - last) * us) / div / 1e6;
   };
-  parts.cc = () => events.map(e => ({ t: sec(e.tick), ch: e.ch, c: e.c, v: e.v }));
+  parts.cc = () => events.map(e => e.type ? { t: sec(e.tick), type: e.type, ch: e.ch, v: e.v } : { t: sec(e.tick), ch: e.ch, c: e.c, v: e.v });
   const out = parts.map(x => x.map(n => ({ ch: n.ch, p: n.p, n: n.n, v: n.v, t: sec(n.on), d: sec(n.off) - sec(n.on) })));
   out.cc = parts.cc();
   return out;
@@ -183,6 +234,7 @@ function parseMidi(b) {
 
 let token = 0;
 function free(p) {
+  p.cleanups?.forEach(fn => { try { fn(); } catch {} });
   p.nodes.forEach(n => n.stop()); p.bus.disconnect(); p.out?.disconnect();
   p.made.forEach(({ fx }) => (fx.destroy || fx.dispose)?.call(fx));
 }
@@ -206,34 +258,134 @@ async function play() {
     if (playing) requestAnimationFrame(tick);
   });
 }
-function moveHead() { clock(); $('barpos').textContent = barLabel(head); document.querySelectorAll('.play').forEach(e => e.style.left = head * PX + 'px'); status(); }
+let _playEls = [], _lastStatusAt = 0;
+function cachePlayEls() { _playEls = [...document.querySelectorAll('.play')]; }
+function moveHead() {
+  clock();
+  const bp = $('barpos'); if (bp) bp.textContent = barLabel(head);
+  const x = head * PX;
+  if (!_playEls.length) cachePlayEls();
+  for (let i = 0; i < _playEls.length; i++) _playEls[i].style.transform = `translateX(${x}px)`;
+  const now = performance.now();
+  if (now - _lastStatusAt > 100) { _lastStatusAt = now; status(); }
+}
 const remix = () => playing?.mixers.forEach(m => m());
 
-// draws only the visible part of a clip, at device resolution
-function draw(el, c) {
-  const view = $('stage'), left = Math.max(0, view.scrollLeft - c.start * PX);
-  const width = Math.min(c.dur * PX, view.scrollLeft + view.clientWidth - c.start * PX) - left;
-  const cv = el.querySelector('canvas'), dpr = devicePixelRatio;
-  if (width <= 0) { cv.width = 0; return; }
-  cv.width = Math.ceil(width * dpr); cv.height = 64 * dpr;
-  cv.style.left = left + 'px'; cv.style.width = width + 'px';
-  const g = cv.getContext('2d'), k = PX * dpr, t0 = c.offset + left / PX, H = cv.height;
-  g.fillStyle = '#d5e9ff';
-  if (c.notes) {
-    for (const n of c.notes) g.fillRect((n.t - t0) * k, H * (1 - n.n / 128), Math.max(1, Math.min(n.d, c.offset + c.dur - n.t) * k), 2 * dpr);
+// Downsampled min/max peak cache per AudioBuffer (256 samples per bucket)
+const PEAK_BLOCK = 256;
+const _peakCache = new WeakMap();
+function getPeaks(buf) {
+  let cached = _peakCache.get(buf);
+  if (cached) return cached;
+  cached = [];
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const d = buf.getChannelData(ch);
+    const len = Math.ceil(d.length / PEAK_BLOCK);
+    const mins = new Float32Array(len), maxs = new Float32Array(len);
+    for (let b = 0; b < len; b++) {
+      const s = b * PEAK_BLOCK, e = Math.min(d.length, s + PEAK_BLOCK);
+      let lo = 1, hi = -1;
+      for (let i = s; i < e; i++) { const v = d[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      mins[b] = lo; maxs[b] = hi;
+    }
+    cached.push({ mins, maxs, len });
+  }
+  _peakCache.set(buf, cached);
+  return cached;
+}
+
+// Draws the visible part of a clip with horizontal overscan so small scrolls do zero redraws
+const OVERSCAN = 320;
+let _lastBufId = 0;
+const _bufIds = new WeakMap();
+const bufIdOf = b => { if (!b) return 0; let id = _bufIds.get(b); if (!id) { id = ++_lastBufId; _bufIds.set(b, id); } return id; };
+
+function draw(el, c, force) {
+  const view = $('stage');
+  const cv = el.querySelector('canvas');
+  if (!view || !cv) return;
+  const clipLeft = c.start * PX, clipWidth = c.dur * PX;
+  const visLeft = Math.max(0, view.scrollLeft - clipLeft);
+  const visRight = Math.min(clipWidth, view.scrollLeft + view.clientWidth - clipLeft);
+  if (visRight <= visLeft) {
+    if (cv.width !== 0) { cv.width = 0; cv._key = ''; }
     return;
   }
-  const buf = bufferOf(c); if (!buf) return;
-  const lane = H / buf.numberOfChannels, step = buf.sampleRate / k;
-  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-    const d = buf.getChannelData(ch), mid = lane * (ch + 0.5);
-    for (let x = 0; x < cv.width; x++) {
-      const s = Math.floor(t0 * buf.sampleRate + x * step), e = Math.min(d.length, Math.max(s + 1, Math.floor(s + step) + 1));
-      let lo = 1, hi = -1;
-      for (let i = s; i < e; i++) { if (d[i] < lo) lo = d[i]; if (d[i] > hi) hi = d[i]; }
-      if (hi >= lo) g.fillRect(x, mid - hi * lane / 2, 1, Math.max(1, (hi - lo) * lane / 2));
+
+  const hCss = el.clientHeight || 64, dpr = devicePixelRatio || 1;
+  const isSpec = !c.notes && !!tracks.find(t => t.clips.includes(c))?.spectral;
+  const buf = c.notes ? null : bufferOf(c);
+  const key = `${bufIdOf(buf)}|${c.offset}|${c.dur}|${PX}|${hCss}|${dpr}|${isSpec ? 1 : 0}`;
+
+  // Reuse the already-rendered overscan canvas if the visible range is still inside it
+  if (!force && cv._key === key && visLeft >= cv._drawnLeft && visRight <= cv._drawnRight) return;
+
+  const drawLeft = Math.max(0, visLeft - OVERSCAN);
+  const drawRight = Math.min(clipWidth, visRight + OVERSCAN);
+  const width = Math.max(1, drawRight - drawLeft);
+
+  cv.width = Math.ceil(width * dpr);
+  cv.height = Math.ceil(hCss * dpr);
+  cv.style.left = drawLeft + 'px';
+  cv.style.width = width + 'px';
+  cv._key = key;
+  cv._drawnLeft = drawLeft;
+  cv._drawnRight = drawRight;
+
+  if (isSpec && buf && typeof drawSpectrogram === 'function') {
+    drawSpectrogram(cv, c, buf, drawLeft, dpr);
+    return;
+  }
+
+  const g = cv.getContext('2d'), k = PX * dpr, t0 = c.offset + drawLeft / PX, H = cv.height;
+  g.fillStyle = '#d5e9ff';
+  g.beginPath();
+  if (c.notes) {
+    const noteH = Math.max(1, 2 * dpr);
+    for (let i = 0; i < c.notes.length; i++) {
+      const n = c.notes[i];
+      const w = Math.min(n.d, c.offset + c.dur - n.t) * k;
+      if (w <= 0) continue;
+      const x = (n.t - t0) * k;
+      if (x + w < 0 || x > cv.width) continue;
+      g.rect(x, H * (1 - n.n / 128), Math.max(1, w), noteH);
+    }
+    g.fill();
+    return;
+  }
+  if (!buf) return;
+  const nCh = buf.numberOfChannels, lane = H / nCh, step = buf.sampleRate / k;
+  const usePeaks = step >= PEAK_BLOCK / 2;
+  const peaks = usePeaks ? getPeaks(buf) : null;
+  const wPx = cv.width;
+  for (let ch = 0; ch < nCh; ch++) {
+    const mid = lane * (ch + 0.5), half = lane * 0.5;
+    if (usePeaks) {
+      const { mins, maxs, len } = peaks[ch];
+      const bStep = step / PEAK_BLOCK;
+      const bStart = t0 * buf.sampleRate / PEAK_BLOCK;
+      for (let x = 0; x < wPx; x++) {
+        const s = Math.max(0, Math.floor(bStart + x * bStep));
+        const e = Math.min(len, Math.max(s + 1, Math.floor(bStart + (x + 1) * bStep)));
+        if (s >= len) break;
+        let lo = 1, hi = -1;
+        for (let i = s; i < e; i++) { if (mins[i] < lo) lo = mins[i]; if (maxs[i] > hi) hi = maxs[i]; }
+        if (hi >= lo) g.rect(x, mid - hi * half, 1, Math.max(1, (hi - lo) * half));
+      }
+    } else {
+      const d = buf.getChannelData(ch);
+      const sBase = t0 * buf.sampleRate;
+      for (let x = 0; x < wPx; x++) {
+        const s = Math.max(0, Math.floor(sBase + x * step));
+        const e = Math.min(d.length, Math.max(s + 1, Math.floor(s + step) + 1));
+        if (s >= d.length) break;
+        let lo = 1, hi = -1;
+        for (let i = s; i < e; i++) { const v = d[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        if (hi >= lo) g.rect(x, mid - hi * half, 1, Math.max(1, (hi - lo) * half));
+      }
     }
   }
+  g.fill();
 }
 let gridStep = () => { const { beat, bar } = tempo(); return [beat / 4, beat, bar, bar * 2, bar * 4, bar * 8, bar * 16].find(s => s * PX >= 45) || bar * 32; };
 const rulerStep = gridStep;
@@ -244,23 +396,40 @@ function snapTime(time, skip) {
   const best = points.reduce((a, b) => Math.abs(b - time) < Math.abs(a - time) ? b : a);
   return Math.max(0, Math.abs(best - time) * PX <= 8 ? best : time);
 }
-function redraw() {
-  const ruler = $('ruler'), view = $('stage'), s = rulerStep();
-  ruler.querySelectorAll('span').forEach(e => e.remove());
-  for (let i = Math.floor(view.scrollLeft / PX / s); i * s * PX < view.scrollLeft + view.clientWidth; i++) {
-    const mark = document.createElement('span');
-    mark.style.left = i * s * PX + 'px'; mark.textContent = barLabel(i * s);
-    ruler.appendChild(mark);
+let _lastRulerKey = '';
+function redraw(force = false) {
+  const ruler = $('ruler'), view = $('stage');
+  if (!ruler || !view) return;
+  const s = rulerStep(), useBeats = (prefs().clockMode || 'timecode') === 'beats';
+  const sl = view.scrollLeft, vw = view.clientWidth;
+  const first = Math.max(0, Math.floor(sl / PX / s));
+  const last = Math.ceil((sl + vw) / PX / s);
+  const rulerKey = `${first}|${last}|${s}|${PX}|${useBeats ? 1 : 0}|${prefs().timecode || ''}|${prefs().timecodeOffset || 0}|${master.bpm || 120}|${master.sig || '4/4'}`;
+  if (force || rulerKey !== _lastRulerKey) {
+    _lastRulerKey = rulerKey;
+    const frag = document.createDocumentFragment();
+    const playEl = ruler.querySelector('.play');
+    ruler.querySelectorAll('span').forEach(e => e.remove());
+    for (let i = first; i <= last; i++) {
+      const t = i * s;
+      const mark = document.createElement('span');
+      mark.style.left = t * PX + 'px';
+      mark.textContent = useBeats ? barLabel(t) : (typeof timecode === 'function' ? timecode(t) : t.toFixed(1) + 's');
+      frag.appendChild(mark);
+    }
+    ruler.appendChild(frag);
+    if (playEl && !playEl.parentElement) ruler.prepend(playEl);
   }
-  document.querySelectorAll('.clip').forEach(el => draw(el, el.clip));
+  const clips = document.querySelectorAll('.clip');
+  for (let i = 0; i < clips.length; i++) draw(clips[i], clips[i].clip, force);
 }
 // restart playback so edits are heard without pressing Play again
 const refresh = () => { if (playing) run(play)(); };
 function zoom(factor, x = $('stage').clientWidth / 2) {
-  const view = $('stage'), time = Math.max(0, view.scrollLeft + x - 130) / PX;
+  const view = $('stage'), time = Math.max(0, view.scrollLeft + x - 200) / PX;
   PX = Math.max(5, Math.min(800, PX * factor));
   render();
-  view.scrollLeft = time * PX - x + 130;
+  view.scrollLeft = time * PX - x + 200;
   redraw();
 }
 function trim(e, el, c, side) {
@@ -351,52 +520,68 @@ function render() {
 }
 
 function panel() {
+  if (!propsOpen) return;
   const t = tracks[cur];
+  if (!t) return;
+  const kind = trackKind(t), meta = KIND_META[kind];
   const slider = (k, label, min, max) => `<label>${label}<input type="range" data-k="${k}" min="${min}" max="${max}" step="0.01" value="${t[k]}"></label>`;
   const select = (k, label, list) => `<label>${label} <select data-k="${k}">${list.map(([v, n]) => `<option value="${v}" ${t[k] == v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
   t.pitch ??= 0; t.tune ??= 440;
-  $('side').innerHTML = `<details open>${summary('track', 'Track Settings')}
+  const routingChoices = kind === 'mono'
+    ? [['pan', 'Stereo pan'], ['surround', 'Surround panner'], ['specific', 'Specific channel'], ['pair', '2 channels to a pair']]
+    : kind === 'multi'
+    ? [['original', 'Original (1 to 1)'], ['surround', 'Surround panner'], ['pan', 'Stereo pan'], ['pair', '2 channels to a pair'], ['specific', 'Specific channel']]
+    : [['pan', 'Stereo pan'], ['surround', 'Surround panner'], ['pair', '2 channels to a pair'], ['specific', 'Specific channel'], ['original', 'Original (1 to 1)']];
+  $('side').innerHTML = `<details open>${summary('track', `${meta.label} Track Settings`)}
     <div class="field"><input type="text" id="tname" placeholder="Track ${cur + 1}"><input type="color" id="tcolor"></div>
-    <label>Input routing <select id="tin"></select></label><small id="chinfo"></small>
+    ${kind === 'midi' ? '' : `<label>Input routing <select id="tin"></select></label><small id="chinfo"></small>`}
     <label>Pitch shift <output style="float:right">${t.pitch} st</output><input type="range" data-k="pitch" data-unit="st" min="-12" max="12" step="1" value="${t.pitch}"></label>
     <label>Tuning (A4) <output style="float:right">${t.tune} Hz</output><input type="range" data-k="tune" data-unit="Hz" min="415" max="465" step="1" value="${t.tune}"></label></details><details open>${summary('output', `Output, Track ${cur + 1}`)}${slider('volume', 'Volume', 0, 1.5)}
-    ${select('mode', 'Routing', [['pan', 'Stereo pan'], ['surround', 'Surround panner'], ['pair', '2 channels to a pair'], ['specific', 'Specific channel'], ['original', 'Original (1 to 1)']])}
+    ${select('mode', 'Routing', routingChoices)}
     ${t.mode === 'pan' ? slider('pan', 'Pan', -1, 1) : ''}
     ${t.mode === 'pair' ? select('pair', 'Pair', PAIRS.map((p, i) => [i, p[1]])) : ''}
     ${t.mode === 'specific' ? select('out', 'Channel', CH.map((n, i) => [i, n])) : ''}
     ${t.mode === 'surround' ? `<div id="pad">${POS.map((p, i) => p ? `<span style="left:${50 + p[0] * 32}%;top:${50 - p[1] * 32}%">${CH[i]}</span>` : '').join('')}<div id="dot"></div></div>${slider('lfe', 'LFE send', 0, 1)}` : ''}
-    </details><details open>${summary('instrument', 'Instrument (MIDI)')}
+    </details>${kind === 'midi' || t.clips.some(c => c.notes) ? `<details open>${summary('instrument', 'Instrument (MIDI)')}
     ${select('wave', 'Wave', ['sine', 'square', 'sawtooth', 'triangle'].map(w => [w, w]))}
-    ${slider('attack', 'Attack', 0.005, 1)}${slider('release', 'Release', 0.01, 2)}</details>`;
+    ${slider('attack', 'Attack', 0.005, 1)}${slider('release', 'Release', 0.01, 2)}</details>` : ''}`;
   $('side').querySelectorAll('[data-k]').forEach(el => el.oninput = () => {
     const k = el.dataset.k;
     t[k] = k === 'mode' || k === 'wave' ? el.value : Number(el.value);
+    if (k === 'volume' || k === 'pan') {
+      if (typeof upsertAutoPoint === 'function') upsertAutoPoint(t, k, t[k]);
+      if (typeof syncTrackHeader === 'function') syncTrackHeader(cur);
+    }
     if (k === 'mode' || k === 'pair' || k === 'wave' || k === 'attack' || k === 'release') { const was = playing; stop(); if (k === 'mode') panel(); if (was) play(); }
     else if (k === 'pitch' || k === 'tune') el.previousElementSibling.textContent = t[k] + ' ' + el.dataset.unit;
     else remix();
   });
   $('side').querySelectorAll('[data-k=pitch],[data-k=tune]').forEach(el => el.onchange = refresh);
-  const count = Math.max(0, ...t.clips.filter(c => c.file).map(c => cache.get(c.file).numberOfChannels));
-  $('chinfo').textContent = count ? `Source has ${count} channel(s)` : 'No audio on this track yet';
-  for (const v of ['auto', '1-2', '5-6', '7-8', '1', '2', '3', '4', '5', '6', '7', '8']) {
-    const label = v === 'auto' ? 'All channels' : (v.includes('-') ? 'Stereo ' : 'Mono ') + v;
-    const o = new Option(label, v);
-    o.disabled = v !== 'auto' && count > 0 && Number(v.split('-').pop()) > count;
-    $('tin').add(o);
+  if ($('tin')) {
+    const count = Math.max(0, ...t.clips.filter(c => c.file && cache.has(c.file)).map(c => cache.get(c.file).numberOfChannels));
+    $('chinfo').textContent = count ? `Source has ${count} channel(s)` : `Expects ${meta.label.toLowerCase()} audio (${meta.channels} ch)`;
+    for (const v of ['auto', '1-2', '5-6', '7-8', '1', '2', '3', '4', '5', '6', '7', '8']) {
+      const label = v === 'auto' ? 'All channels' : (v.includes('-') ? 'Stereo ' : 'Mono ') + v;
+      const o = new Option(label, v);
+      o.disabled = v !== 'auto' && count > 0 && Number(v.split('-').pop()) > count;
+      $('tin').add(o);
+    }
+    $('tin').value = t.in || 'auto';
+    $('tin').onchange = e => { t.in = e.target.value; refresh(); };
   }
-  $('tin').value = t.in || 'auto';
-  $('tin').onchange = e => { t.in = e.target.value; refresh(); };
   $('tname').value = t.name || ''; $('tname').onchange = e => { t.name = e.target.value.trim(); render(); };
   $('tcolor').value = t.color || '#34495e'; $('tcolor').onchange = e => { t.color = e.target.value; render(); };
   sendsPanel(t);
-  instrumentPanel(t);
+  if (kind === 'midi' || t.clips.some(c => c.notes)) instrumentPanel(t);
   window.surroundPanel?.(t);
+  if (typeof paintDb === 'function') paintDb($('side'));
   const pad = $('pad');
   if (!pad || pad.classList.contains('radar')) return;
   const dot = () => { $('dot').style.left = 50 + t.x * 50 + '%'; $('dot').style.top = 50 - t.y * 50 + '%'; };
   const move = e => {
     const r = pad.getBoundingClientRect(), clamp = v => Math.max(-1, Math.min(1, v));
     t.x = clamp((e.clientX - r.left) / r.width * 2 - 1); t.y = clamp(1 - (e.clientY - r.top) / r.height * 2);
+    if (typeof upsertAutoPoint === 'function') { upsertAutoPoint(t, 'x', t.x); upsertAutoPoint(t, 'y', t.y); }
     dot(); remix();
   };
   pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); move(e); pad.onpointermove = move; };
@@ -418,7 +603,7 @@ async function importMidi() {
   if (r.canceled) return;
   const name = path.basename(r.filePaths[0]);
   for (const notes of parseMidi(await fs.promises.readFile(r.filePaths[0]))) {
-    const t = newTrack();
+    const t = newTrack('midi');
     t.clips.push({ notes, name, start: head, offset: 0, dur: notes.reduce((m, n) => Math.max(m, n.t + n.d), 0) });
     cur = tracks.push(t) - 1;
   }
@@ -459,7 +644,8 @@ async function exportMix() {
 function split() {
   const t = tracks.find(t => t.clips.includes(sel)), cut = sel ? head - sel.start : 0;
   if (!t || cut <= 0 || cut >= sel.dur) return;
-  t.clips.push({ ...sel, start: head, offset: sel.offset + cut, dur: sel.dur - cut }); sel.dur = cut; render(); refresh();
+  t.clips.push({ ...sel, start: head, offset: sel.offset + cut, dur: sel.dur - cut, fadeIn: 0 });
+  sel.fadeOut = 0; sel.dur = cut; render(); refresh();
 }
 function del() { if (!picked.size) return; tracks.forEach(t => t.clips = t.clips.filter(c => !picked.has(c))); picked.clear(); sel = null; render(); refresh(); }
 
@@ -503,6 +689,8 @@ function rack() {
     d.querySelector('button:not([data-shape])').onclick = () => { t.fx.splice(i, 1); restart(); };
     box.appendChild(d);
   });
+  if (typeof decorateRackPresets === 'function') decorateRackPresets(t, box);
+  if (typeof paintDb === 'function') paintDb(box);
 }
 // Play/Pause keeps the playhead where it is; Stop returns to the start
 actions.toggle = () => playing ? stop() : play();
@@ -511,9 +699,9 @@ $('stop').onclick = () => { stop(); head = 0; moveHead(); };
 const KEYS = { 'mod+KeyO': 'open', 'mod+Comma': 'settings', KeyR: 'record', 'mod+shift+KeyS': 'saveas', 'mod+KeyC': 'copy', 'mod+KeyV': 'paste', 'mod+KeyS': 'save', 'mod+KeyI': 'audio', 'mod+KeyM': 'midi', 'mod+KeyE': 'export', 'mod+KeyT': 'add',
   'mod+Equal': 'zin', 'mod+Minus': 'zout', Space: 'toggle', Enter: 'stop', KeyS: 'split', Delete: 'del', KeyN: 'snap' };
 const extraCommands = { settings: () => ipcRenderer.send('open-settings'), toggle: () => actions.toggle(), saveas: () => save(true), copy, paste };
-const command = id => extraCommands[id] ? run(extraCommands[id])() : $(id).click();
+const command = id => extraCommands[id] ? run(extraCommands[id])() : $(id)?.click();
 window.onkeydown = e => {
-  if (e.target.matches('textarea, select, input:not([type=range]):not([type=checkbox])') || document.querySelector('dialog[open]')) return;
+  if (e.target.matches('textarea, select, input:not([type=range]):not([type=checkbox])') || document.querySelector('dialog[open], #roll')) return;
   const id = KEYS[(e.ctrlKey || e.metaKey ? 'mod+' : '') + (e.shiftKey ? 'shift+' : '') + e.code];
   if (!id) return;
   e.preventDefault();
@@ -522,10 +710,22 @@ window.onkeydown = e => {
 ipcRenderer.on('menu', (e, id) => command(id));
 render();
 
-$('stage').onscroll = () => requestAnimationFrame(redraw);
+let _scrollRaf = false, _lastScrollLeft = -1;
+$('stage').addEventListener('scroll', () => {
+  const sl = $('stage').scrollLeft;
+  // Vertical-only scrolling never changes ruler or clip waveforms!
+  if (sl === _lastScrollLeft) return;
+  _lastScrollLeft = sl;
+  if (_scrollRaf) return;
+  _scrollRaf = true;
+  requestAnimationFrame(() => {
+    _scrollRaf = false;
+    redraw(false);
+  });
+}, { passive: true });
 $('stage').addEventListener('wheel', e => {
   if (!e.ctrlKey) return;
   e.preventDefault();
   zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - $('stage').getBoundingClientRect().left);
 }, { passive: false });
-window.onresize = redraw;
+window.onresize = () => redraw(true);

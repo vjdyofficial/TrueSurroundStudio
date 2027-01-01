@@ -17,14 +17,13 @@ async function renderEdits() {
 
 const rollSnap = (d, t) => {
   const s = tempo().beat * Number(d.querySelector('#rollsnap').value);
-  return Math.max(0, s ? Math.round(t / s) * s : t);
+  return Math.max(0, s ? Math.round((t + rollShift) / s) * s - rollShift : t);
 };
 
 const baseKeyframes = keyframes;
 keyframes = (d, clip, notes, cc, W) => {
   baseKeyframes(d, clip, notes, cc, W);
   const kind = d.querySelector('#evkind');
-  d.querySelector('#rollok').hidden = true; // nothing left to apply
 
   const add = document.createElement('span');
   add.innerHTML = ' <input type="number" id="evvalue" min="0" max="127" value="64" title="Value 0 to 127"> <button id="evadd">+ Add event at playhead</button>';

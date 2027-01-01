@@ -47,12 +47,44 @@ class ParametricEQ {
     this.bands.forEach((b, i) => { this['f' + i] = v => b.frequency.value = v; this['g' + i] = v => b.gain.value = v; this['q' + i] = v => b.Q.value = v; });
   }
 }
-Object.assign(classes, { Saturate, Distortion, StereoImager, ParametricEQ });
+class Resampler { // high-frequency harmonic exciter that fills the blank upper band
+  constructor(ac, input, output) {
+    this.dry = ac.createGain();
+    this.wet = ac.createGain();
+    this.split = ac.createBiquadFilter();
+    this.split.type = 'highpass';
+    this.split.frequency.value = 4000;
+    this.split.Q.value = 0.707;
+    this.exciter = shaper(ac, (x, d) => {
+      const k = 1 + d * 8;
+      return Math.tanh(k * x) / Math.tanh(k);
+    });
+    this.exciter.set(0.5);
+    this.clean = ac.createBiquadFilter();
+    this.clean.type = 'highpass';
+    this.clean.frequency.value = 6000;
+    this.clean.Q.value = 0.707;
+    this.air = ac.createBiquadFilter();
+    this.air.type = 'highshelf';
+    this.air.frequency.value = 10000;
+    this.air.gain.value = 3;
+
+    input.connect(this.dry).connect(output);
+    input.connect(this.split).connect(this.exciter).connect(this.clean).connect(this.air).connect(this.wet).connect(output);
+    this.setMix(0.35);
+  }
+  setCutoff(v) { this.split.frequency.value = v; this.clean.frequency.value = Math.min(20000, v * 1.5); }
+  setDrive(v) { this.exciter.set(v); }
+  setAir(v) { this.air.gain.value = v; }
+  setMix(v) { this.wet.gain.value = v; this.dry.gain.value = 1; }
+}
+Object.assign(classes, { Saturate, Distortion, StereoImager, ParametricEQ, Resampler });
 Object.assign(FX, {
   NoiseReduction: ['NoiseReduction', 'NoiseReduction', [['setGate', 'Gate', 0, 50, 25, ''], ['setDenoiser', 'Denoiser', 0, 50, 25, '']]],
   Saturate: ['', 'Saturate', [['setDrive', 'Drive', 0, 1, 0.3, '%'], ['setTone', 'Tone', 500, 20000, 20000, 'Hz'], ['setMix', 'Mix', 0, 1, 1, '%']]],
   Distortion: ['', 'Distortion', [['setDrive', 'Drive', 0, 1, 0.3, '%'], ['setTone', 'Tone', 500, 20000, 20000, 'Hz'], ['setMix', 'Mix', 0, 1, 1, '%']]],
   StereoImager: ['', 'StereoImager', [['setWidth', 'Width', 0, 2, 1, '%']]],
+  Resampler: ['', 'Resampler', [['setCutoff', 'Cutoff', 1500, 12000, 4000, 'Hz'], ['setDrive', 'Drive', 0, 1, 0.5, '%'], ['setAir', 'Air boost', 0, 12, 3, 'dB'], ['setMix', 'Mix', 0, 1, 0.35, '%']]],
   ParametricEQ: ['', 'ParametricEQ', EQ_BANDS.flatMap(([type, name, f], i) => [['f' + i, name + ' frequency', 20, 20000, f, 'Hz'], ['g' + i, name + ' gain', -18, 18, 0, 'dB'],
     ...(type === 'peaking' ? [['q' + i, name + ' Q', 0.1, 10, 1, '']] : [])])]
 });

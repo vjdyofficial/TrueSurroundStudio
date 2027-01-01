@@ -46,3 +46,58 @@ window.addEventListener("keydown", (e) => {
     ipcRenderer.send("close-this-window");
   }
 });
+
+// Forward Studio console output to the Developer Console window
+(() => {
+  const serialize = (args) =>
+    args
+      .map((a) => {
+        if (a instanceof Error) return a.stack || a.message;
+        if (typeof a === "object" && a !== null) {
+          try {
+            return JSON.stringify(a);
+          } catch {
+            return String(a);
+          }
+        }
+        return String(a);
+      })
+      .join(" ");
+
+  for (const level of ["log", "warn", "error", "info", "debug", "clear"]) {
+    const orig = console[level].bind(console);
+    console[level] = (...args) => {
+      orig(...args);
+      try {
+        ipcRenderer.send("renderer-log", {
+          event: level,
+          msg: level === "clear" ? "" : serialize(args),
+          time: new Date().toISOString(),
+          window: "Studio",
+        });
+      } catch {}
+    };
+  }
+
+  window.addEventListener("error", (e) => {
+    try {
+      ipcRenderer.send("renderer-log", {
+        event: "error",
+        msg: `${e.message} (${e.filename}:${e.lineno})`,
+        time: new Date().toISOString(),
+        window: "Studio",
+      });
+    } catch {}
+  });
+
+  window.addEventListener("unhandledrejection", (e) => {
+    try {
+      ipcRenderer.send("renderer-log", {
+        event: "error",
+        msg: `Unhandled promise rejection: ${e.reason?.stack || e.reason}`,
+        time: new Date().toISOString(),
+        window: "Studio",
+      });
+    } catch {}
+  });
+})();

@@ -1,6 +1,6 @@
 {
   "name": "vjdyofficial-truesurround",
-  "version": "27.0.0",
+  "version": "27.01.10.2",
   "appId": "app.vjdyofficial.media.truesurround",
   "productName": "Digital TrueSurround Studio",
   "description": "Digital TrueSurround Studio - Surround Sound Audio Editor and Manipulator.",
@@ -22,7 +22,22 @@
     ],
     "win": {
       "icon": "icons/icon.ico",
-      "fileAssociations": []
+      "fileAssociations": [
+        {
+          "ext": "truesrs",
+          "name": "TrueSurround Project",
+          "description": "TrueSurround Project",
+          "icon": "icons/fileformat/iconfile_truesrs.ico",
+          "role": "Editor"
+        },
+        {
+          "ext": "truesrsfx",
+          "name": "TrueSurround Effects Preset",
+          "description": "TrueSurround Effects Preset",
+          "icon": "icons/fileformat/iconfile_truesrsfx.ico",
+          "role": "Editor"
+        }
+      ]
     },
     "nsis": {
       "oneClick": true,

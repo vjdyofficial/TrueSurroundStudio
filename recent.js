@@ -16,7 +16,10 @@ module.exports = (menu, getWindow) => {
         { type: 'separator' }, { label: 'Clear Recent', click: () => { list = []; app.clearRecentDocuments(); rebuild(); } }]
       : [{ label: 'No recent projects', enabled: false }];
     fs.writeFileSync(store, JSON.stringify(list));
-    Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+    if (!global.isMenuLocked?.()) {
+      if (global.rebuildMenu) global.rebuildMenu();
+      else Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+    }
   };
   ipcMain.on('recent-add', (e, f) => { list = [f, ...list.filter(x => x !== f)]; app.addRecentDocument(f); rebuild(); });
   app.whenReady().then(() => setImmediate(rebuild));

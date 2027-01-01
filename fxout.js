@@ -41,6 +41,7 @@ function routeBus(ac, b, source) {
 }
 
 function busPanel(b) {
+  if (!propsOpen) return;
   busDefaults(b);
   const select = (id, label, list, value) => `<label>${label} <select id="${id}">${list.map(([v, n]) => `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
   const slider = (id, label, min, max, value, extra = '') => `<label>${label}<input type="range" id="${id}" ${extra} min="${min}" max="${max}" step="0.01" value="${value}"></label>`;
@@ -55,13 +56,21 @@ function busPanel(b) {
   inputList(b);
   on0('bgrid', () => { b.name ||= 'FX ' + (busView + 1); b.map ||= [[0, 0], [1, 1]]; routingDialog(b); });
   const on = (id, event, set) => { const el = $(id); if (el) el['on' + event] = () => set(el.value); };
-  on('bvol', 'change', v => { b.volume = Number(v); render(); refresh(); });
+  on('bvol', 'input', v => {
+    b.volume = Number(v);
+    if (typeof upsertAutoPoint === 'function') upsertAutoPoint(b, 'volume', b.volume);
+    if (typeof syncBusRowSlider === 'function') syncBusRowSlider(busView);
+    if (typeof syncSliderDb === 'function') syncSliderDb($('bvol'));
+    remix();
+  });
+  on('bvol', 'change', v => { b.volume = Number(v); refresh(); });
   on('bmode', 'change', v => { b.mode = v; panel(); refresh(); });
   on('bpan', 'input', v => { b.pan = Number(v); remix(); });
   on('bpair', 'change', v => { b.pair = Number(v); refresh(); });
   on('bch', 'change', v => { b.out = Number(v); refresh(); });
   on('blfe', 'input', v => { b.lfe = Number(v); remix(); });
-  if (b.mode === 'surround' && !regionOf(b)) panelWithRadar(b); // radar, near/far, spread
+  if (typeof paintDb === 'function') paintDb($('side'));
+  if (b.mode === 'surround' && !regionOf(b)) surroundPanel(b); // full radar, X/Y, center, height, near/far, spread
 }
 const on0 = (id, action) => { const el = $(id); if (el) el.onclick = action; };
 
@@ -93,12 +102,14 @@ const renderBeforeRacks = render;
 render = () => { migrateRacks(); renderBeforeRacks(); };
 const trackPanel = panel;
 panel = () => {
+  if (!propsOpen) return;
   trackPanel();
   if (busView >= 0 && master.buses?.[busView]) busPanel(master.buses[busView]);
 };
 
 let unselected = false;
 function showSelection() {
+  if (!propsOpen) return;
   if (busView >= 0 && master.buses?.[busView]) return busPanel(master.buses[busView]);
   if (!unselected) return;
   document.querySelectorAll('.track').forEach((row, i) => {

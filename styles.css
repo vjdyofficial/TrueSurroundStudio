@@ -11009,7 +11009,7 @@ canvas#h {
       padding: 2px 6px;
       height: 36px;
       font-size: 14px;
-      font-family: "Inconsolata", ui-monospace, monospace;
+      font-family: "Inconsolata", Inconsolata, monospace;
       font-weight: bold;
       z-index: 10;
       color: var(--text);
@@ -11031,7 +11031,7 @@ canvas#h {
       box-sizing: border-box;
       padding: 2px 6px;
       font-size: 14px;
-      font-family: "Inconsolata", ui-monospace, monospace;
+      font-family: "Inconsolata", Inconsolata, monospace;
       font-weight: normal;
       z-index: 10;
       color: var(--text);
@@ -11110,7 +11110,7 @@ canvas#h {
     transform: translateX(-50%);
     padding: 2px 6px;
     font-size: 10px;
-    font-family: "Roboto Mono", ui-monospace, monospace;
+    font-family: "Roboto Mono", Inconsolata, monospace;
     font-weight: normal;
     z-index: 10;
     color: var(--text);
@@ -11127,7 +11127,7 @@ canvas#h {
     transform: translateX(-50%);
     padding: 2px 6px;
     font-size: 12px;
-    font-family: "Inconsolata", ui-monospace, monospace;
+    font-family: "Inconsolata", Inconsolata, monospace;
     font-weight: bold;
     background: color-mix(in srgb, var(--background) 50%, transparent);
     z-index: 10;

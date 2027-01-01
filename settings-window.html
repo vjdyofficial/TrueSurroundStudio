@@ -5,6 +5,10 @@
     <title>Settings</title>
     <link rel="stylesheet" href="truescene-component.css" />
     <link rel="stylesheet" href="material-controls.css" />
+    <link rel="stylesheet" href="material-slider.css" />
+    <link rel="stylesheet" href="material-textbox.css" />
+    <link rel="stylesheet" href="material-progress.css" />
+    <script src="material-slider.js" defer></script>
     <style>
       body {
         display: block;
@@ -136,6 +140,29 @@
           </select></label
         >
         <label
+          >Display mode
+          <select id="clockMode">
+            <option value="timecode">Timecode</option>
+            <option value="beats">Beats</option>
+          </select></label
+        >
+        <label
+          >Timecode offset (seconds)
+          <input type="number" id="timecodeOffset" step="0.01" value="0" style="width: 120px"
+        /></label>
+        <label
+          >Continuous scroll
+          <input type="checkbox" class="switch" id="continuousScroll"
+        /></label>
+        <label
+          >Default row size
+          <select id="trackSize">
+            <option value="default">Default</option>
+            <option value="small">Small</option>
+            <option value="big">Big</option>
+          </select></label
+        >
+        <label
           >Frame rate
           <select id="fps">
             <option>30</option>
@@ -216,6 +243,34 @@
             <option value="128">128 kbps</option>
           </select></label
         >
+        <h4>Video Preview</h4>
+        <label
+          >Render Preview Resolution
+          <select id="videoRes">
+            <option value="360p">360p</option>
+            <option value="480p">480p</option>
+            <option value="720p">720p</option>
+            <option value="1080p">1080p</option>
+            <option value="native">Native</option>
+          </select></label
+        >
+        <label
+          >Preview FPS
+          <select id="videoFps">
+            <option>15</option>
+            <option>24</option>
+            <option>30</option>
+            <option>60</option>
+          </select></label
+        >
+        <label
+          >Auto-open PiP on video import
+          <input type="checkbox" class="switch" id="videoPipAuto" checked
+        /></label>
+        <label
+          >Play video preview audio
+          <input type="checkbox" class="switch" id="videoAudio"
+        /></label>
         <h4>Appearance</h4>
         <label
           >Theme
@@ -266,6 +321,10 @@
           "theme",
           "overdub",
           "timecode",
+          "clockMode",
+          "timecodeOffset",
+          "continuousScroll",
+          "trackSize",
           "fps",
           "grid",
           "soundfont",
@@ -275,6 +334,10 @@
           "recRate",
           "recQuality",
           "recBitrate",
+          "videoRes",
+          "videoFps",
+          "videoPipAuto",
+          "videoAudio",
         ]) {
           const el = $(id),
             key = el.type === "checkbox" ? "checked" : "value";

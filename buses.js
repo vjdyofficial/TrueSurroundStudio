@@ -6,12 +6,29 @@ function renderBuses() {
   box.innerHTML = '<h4>Effects tracks</h4><button id="addbus">Add effects track</button>';
   master.buses.forEach((b, i) => {
     const row = box.appendChild(document.createElement('div'));
-    row.className = 'busrow';
-    row.innerHTML = `<button class="${busView === i ? 'on' : ''}">FX ${i + 1}</button><input type="range" min="0" max="1.5" step="0.01" value="${b.volume}" title="Return level"><button title="Delete">×</button>`;
+    row.className = 'busrow' + (busView === i ? ' active' : '');
+    row.innerHTML = `<button class="${busView === i ? 'on' : ''}">${b.name || 'FX ' + (i + 1)}</button><input type="range" min="0" max="1.5" step="0.01" value="${b.volume}" title="Return level"><button title="Delete">×</button>`;
     const [edit, level, remove] = row.children;
-    edit.onclick = () => { busView = busView === i ? -1 : i; masterView = false; rack(); };
+    const selectBus = () => {
+      busView = i; masterView = false; unselected = false;
+      if (typeof setPropsOpen === 'function') setPropsOpen(true);
+      rack(); panel();
+    };
+    row.onclick = e => {
+      if (e.target === level || e.target === remove) return;
+      selectBus();
+    };
+    edit.onclick = e => { e.stopPropagation(); selectBus(); };
+    level.oninput = () => {
+      const v = Number(level.value);
+      b.volume = v;
+      if (typeof upsertAutoPoint === 'function') upsertAutoPoint(b, 'volume', v);
+      if (typeof syncSliderDb === 'function') syncSliderDb(level);
+      remix();
+    };
     level.onchange = () => { b.volume = Number(level.value); refresh(); };
-    remove.onclick = () => {
+    remove.onclick = e => {
+      e.stopPropagation();
       if (b.fx.length && !confirm('Delete this effects track?')) return;
       const was = !!playing; stop();
       master.buses.splice(i, 1); busView = -1;
@@ -19,7 +36,13 @@ function renderBuses() {
       render(); if (was) run(play)();
     };
   });
-  $('addbus').onclick = () => { busView = master.buses.push({ volume: 1, fx: [] }) - 1; masterView = false; render(); };
+  $('addbus').onclick = () => {
+    busView = master.buses.push({ volume: 1, fx: [] }) - 1;
+    masterView = false; unselected = false;
+    if (typeof setPropsOpen === 'function') setPropsOpen(true);
+    render();
+  };
+  if (typeof paintDb === 'function') paintDb(box);
 }
 
 // send levels for the selected track
@@ -42,7 +65,9 @@ function buildBuses(ac, made) {
     input.channelCount = wide ? 8 : 2; input.channelCountMode = 'explicit';
     if (wide) input.channelInterpretation = 'discrete';
     if (regionOf(b)) return input; // runs on the master instead
-    level.gain.value = b.volume;
+    const silent = b.mute || (master.buses.some(x => x.solo) && !b.solo);
+    level.gain.value = silent ? 0 : b.volume;
+    if (!silent && b.auto?.volume?.length) (ac.jobs ||= []).push((from, when) => schedAuto(level.gain, b.auto.volume, from, when));
     buildChain(ac, b.fx, input, made).connect(level);
     if (window.routeBus) routeBus(ac, b, level); else level.connect(ac.fxSum);
     return input;

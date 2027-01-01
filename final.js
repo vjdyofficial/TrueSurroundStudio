@@ -1,5 +1,9 @@
 // opened files, device changes, Generate menu, dB readouts
 async function openPath(file) {
+  if (/\.truesrsfx$/i.test(file)) {
+    if (typeof loadFxPresetFile === 'function') await loadFxPresetFile(file);
+    return;
+  }
   if (/\.truesrs$/i.test(file)) {
     if (!(await safeToLeave())) return;
     const data = await readProject(file);
@@ -65,25 +69,27 @@ function generate(kind) {
 }
 Object.assign(extraCommands, { 'gen-noise': () => generate('noise'), 'gen-osc': () => generate('oscillator') });
 
-// volume sliders read in decibels
+// volume sliders read in decibels (scoped updates instead of a heavy global MutationObserver)
 const gainText = g => g <= 0.001 ? '-60.0 dB' : (20 * Math.log10(g)).toFixed(1) + ' dB';
 const VOLUME = '[data-k=volume], [data-k=lfe], [data-bus], [data-o=level], #mvol, .busrow input';
 function showDb(el) {
+  if (!el) return;
   let out = el.nextElementSibling;
   if (!out?.matches('output.db')) { out = document.createElement('output'); out.className = 'db'; el.after(out); }
   const text = gainText(Number(el.value));
   if (out.textContent !== text) out.textContent = text;
 }
-const paintDb = () => document.querySelectorAll(VOLUME).forEach(showDb);
-new MutationObserver(paintDb).observe(document.body, { childList: true, subtree: true });
+function syncSliderDb(el) { showDb(el); }
+const paintDb = (root = document) => root.querySelectorAll(VOLUME).forEach(showDb);
 document.addEventListener('input', e => e.target.matches?.(VOLUME) && showDb(e.target));
 paintDb();
 ipcRenderer.send('renderer-ready');
 
-// "Loading project…" while any .truesrs is read and its audio decoded
+// "Loading project…" while any .truesrs is read and its audio decoded (also locks the menu bar)
 function loadingOverlay(on, text = 'Loading project…') {
   $('loading')?.remove();
   $('busy').hidden = !on;
+  ipcRenderer.send('busy', !!on);
   if (!on) return;
   const el = document.body.appendChild(document.createElement('div'));
   el.id = 'loading';

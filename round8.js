@@ -51,16 +51,17 @@ const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 function pianoRoll(clip) {
   const notes = clip.notes.map(n => ({ ...n })), cc = (clip.cc || []).map(e => ({ ...e })), W = 120, H = 12;
   const length = Math.max(clip.offset + clip.dur, ...notes.map(n => n.t + n.d)) + 2;
-  const d = document.body.appendChild(document.createElement('dialog'));
+  const d = document.body.appendChild(document.createElement('div'));
   document.getElementById('roll')?.remove();
   d.id = 'roll';
+  d.close = () => d.remove();
   d.innerHTML = `<h4>Piano Roll</h4><label>Snap <select id="rollsnap"><option value="0">Off</option><option value="1">1 beat</option><option value="0.5">1/2 beat</option><option value="0.25" selected>1/4 beat</option><option value="0.125">1/8 beat</option></select></label><small>Double-click to add, drag to move, drag the right edge to resize, right-click to delete</small>
     <div id="rollview"><div id="rollkeys">${Array.from({ length: 128 }, (_, i) => `<div>${NAMES[(127 - i) % 12]}${Math.floor((127 - i) / 12) - 1}</div>`).join('')}</div>
-    <div id="rollgrid" style="width:${length * W}px;height:${128 * H}px"></div></div><button id="rollplay">▶ Apply and play</button> <button id="rollbig">Expand</button> <button id="rollok">Apply</button> <button id="rollno">Close</button>`;
+    <div id="rollgrid" style="width:${length * W}px;height:${128 * H}px"></div></div><button id="rollbig">Expand</button> <button id="rollno">Close</button>`;
   const grid = d.querySelector('#rollgrid');
   grid.style.backgroundSize = `${tempo().beat * W}px ${H}px`;
   const step = () => tempo().beat * Number(d.querySelector('#rollsnap').value);
-  const snapped = v => step() ? Math.round(v / step()) * step() : v;
+  const snapped = v => step() ? Math.round((v + rollShift) / step()) * step() - rollShift : v;
   const hear = previewer(clip);
   d.querySelector('#rollkeys').onpointerdown = e => { const i = [...e.currentTarget.children].indexOf(e.target); if (i >= 0) hear(127 - i); };
   const place = (el, n) => el.style.cssText = `left:${n.t * W}px;top:${(127 - n.n) * H}px;width:${Math.max(4, n.d * W)}px`;
@@ -86,20 +87,12 @@ function pianoRoll(clip) {
   notes.forEach(add);
   grid.ondblclick = e => {
     if (e.target !== grid) return;
-    const n = { t: step() ? Math.floor(e.offsetX / W / step()) * step() : e.offsetX / W, d: step() || tempo().beat, n: 127 - Math.floor(e.offsetY / H), v: 0.8, ch: notes[0]?.ch || 0, p: notes[0]?.p || 0 };
+    const n = { t: Math.max(0, step() ? Math.floor((e.offsetX / W + rollShift) / step()) * step() - rollShift : e.offsetX / W), d: step() || tempo().beat, n: 127 - Math.floor(e.offsetY / H), v: 0.8, ch: notes[0]?.ch || 0, p: notes[0]?.p || 0 };
     notes.push(n); add(n); hear(n.n);
   };
-  d.querySelector('#rollok').onclick = () => {
-    clip.notes = notes.sort((a, b) => a.t - b.t);
-    clip.cc = cc.sort((a, b) => a.t - b.t);
-    clip.dur = Math.max(clip.dur, ...notes.map(n => n.t + n.d - clip.offset));
-    d.close(); render(); refresh();
-  };
   d.querySelector('#rollbig').onclick = () => d.classList.toggle('big');
-  d.querySelector('#rollplay').onclick = () => { d.querySelector('#rollok').onclick(); stop(); head = clip.start; run(play)(); };
   d.querySelector('#rollno').onclick = () => d.close();
-  d.onclose = () => d.remove();
-  document.body.appendChild(d); d.show();
+  document.body.appendChild(d);
   keyframes(d, clip, notes, cc, W);
   const view = d.querySelector('#rollview');
   view.scrollTop = (127 - (notes[0]?.n ?? 60)) * H - view.clientHeight / 2;

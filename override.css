@@ -57,7 +57,7 @@ button.on {
 }
 
 .track .head {
-    width: 200px;
+    width: 160px;
     flex: none;
     position: sticky;
     left: 0;
@@ -141,12 +141,14 @@ input[type=range] {
 }
 
 .play {
+    left: 0;
     width: 2px;
     margin-left: -1px;
     background: #ff3b30;
     box-shadow: 0 0 6px 1px #ff3b30;
     z-index: 1;
-    pointer-events: none
+    pointer-events: none;
+    will-change: transform
 }
 
 #ruler {
@@ -154,7 +156,7 @@ input[type=range] {
     top: 0;
     z-index: 3;
     height: 24px;
-    margin-left: 200px;
+    margin-left: 160px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
     cursor: ew-resize;
@@ -231,7 +233,7 @@ body {
 }
 
 #clock {
-    font: 600 22px ui-monospace,monospace;
+    font: 600 22px Inconsolata,monospace;
     background: #234f55;
     color: #dfff93;
     padding: 2px 14px;
@@ -389,10 +391,13 @@ label:has(select) {
     
     .busrow {
         display: grid;
-        grid-template-columns: auto 100px 1fr auto;
+        grid-template-columns: 50px 100px 1fr auto;
         gap: 8px;
         justify-content: center;
         align-items: center;
+
+        button {
+        }
     }
     
     label {
@@ -406,10 +411,21 @@ label:has(select) {
 
 #side {
     label:has(input[type=color]) {
-        margin-top: 16px;
-        margin-bottom: 16px;
-        width: 100%;
         display: grid;
+        margin-top: 12px;
+        margin-bottom: 12px;
+        width: 100%;
+        grid-template-columns: 1fr auto;
+        gap: 8px;
+        justify-content: center;
+        align-items: center;
+    }
+
+    label:has(input[id=prog]) {
+        display: grid;
+        margin-top: 12px;
+        margin-bottom: 12px;
+        width: 100%;
         grid-template-columns: 1fr auto;
         gap: 8px;
         justify-content: center;
@@ -479,7 +495,7 @@ dialog {
 }
 
 #lread {
-    font: 12px ui-monospace,monospace;
+    font: 12px Inconsolata,monospace;
     margin: 4px 0 10px;
     min-height: 16px
 }
@@ -495,20 +511,17 @@ dialog {
 
 .autorow {
     display: flex;
+    height: 60px;
     width: max-content;
     border-bottom: 1px solid var(--line);
 
     select {
-        max-width: 100px;
-    }
-
-    button {
-        min-width: 60px;
+        max-width: 80px;
     }
 }
 
 .autorow .head {
-    width: 200px;
+    width: 160px;
     box-sizing: border-box;
     flex: none;
     position: sticky;
@@ -564,7 +577,8 @@ dialog {
 #ctxmenu button {
     justify-content: flex-start;
     border: 0;
-    background: none
+    background: none;
+    text-align: left;
 }
 
 #ctxmenu button:hover {
@@ -663,18 +677,18 @@ dialog {
     display: grid;
     grid-template-columns: repeat(4,1fr);
     gap: 4px;
-    font: 11px ui-monospace,monospace;
+    font: 11px Inconsolata,monospace;
     margin: 6px 0
 }
 
 output.db {
     display: block;
-    font: 11px ui-monospace,monospace;
+    font: 11px Inconsolata,monospace;
     text-align: right
 }
 
 #roll {
-    width: 90vw
+    width: calc(100%);
 }
 
 #rollview {
@@ -915,3 +929,263 @@ dialog#roll {
 #loading .progress{width:260px;height:4px;margin-top:12px}
 #evview polyline{fill:none;stroke:var(--accent);stroke-width:2}#evview line{stroke:var(--line)}#evview text{font-size:9px;fill:var(--text)}
 #evvalue{width:64px}
+.msa{display:flex;gap:2px}.msa button{margin:0;min-width:30px;padding:4px 6px}.msa button *{pointer-events:none}
+.track.drop-line,.track.drop-line .head,.fxrow.drop-line,.fxrow.drop-line .head{background:color-mix(in srgb,var(--accent) 35%,var(--panel))}
+.fxrow.drop-line{outline:2px solid var(--accent);outline-offset:-2px}
+div#roll{grid-area:stage;z-index:20;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;box-sizing:border-box;padding:10px;background:var(--panel);color:var(--text)}
+div#roll.big{position:fixed;inset:0;z-index:60}
+.radar .spread{fill:var(--accent);opacity:.2;pointer-events:none}.radar .range{fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:5 4;pointer-events:none}
+
+/* piano roll scrub ruler and playhead */
+#rollruler{overflow:hidden;flex:none;height:22px;cursor:ew-resize;touch-action:none;border-bottom:1px solid var(--line)}
+#rollruler>div{position:relative;height:100%;margin-left:40px}
+#rollruler span{position:absolute;bottom:0;height:10px;padding-left:3px;border-left:1px solid var(--line);font-size:9px;line-height:10px;pointer-events:none}
+#rollruler i{position:absolute;top:0;margin-left:-7px;border:7px solid transparent;border-top-color:#ff3b30;pointer-events:none}
+#rollgrid div.rollhead{position:absolute;top:0;bottom:0;height:auto;width:2px;margin-left:-1px;padding:0;border:0;border-radius:0;background:#ff3b30;box-shadow:0 0 6px #ff3b30;pointer-events:none;cursor:default;z-index:3}
+
+.autorow select[title="Connect to"]{display:none}
+#clock,#barpos,#lread,#hear,output.db{font-family:Inconsolata,monospace!important}
+
+/* track headers */
+#stage .track{height:96px}#stage .clip{height:90px}
+#stage .track .head,#stage .autorow .head{width:200px;box-sizing:border-box;padding:6px 8px;display:flex;flex-direction:column;justify-content:center;gap:4px;border-radius:4px}
+#ruler{margin-left:200px}
+.hline{display:flex;align-items:center;gap:6px;min-width:0}.hline svg{flex:none}
+.hline b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.head .more{border:0;background:none;min-height:18px;min-width:24px;padding:0}.head .deltrack{display:none}
+.head .wide{width:100%;min-height:22px;padding:1px;border:0;background:color-mix(in srgb,var(--text) 18%,transparent)}
+.head input.vol{flex:1;min-width:0;width:auto;margin:0}
+.pan-knob{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid var(--line);position:relative;cursor:ns-resize;touch-action:none}
+.pan-knob i{position:absolute;inset:0}.pan-knob i::after{content:"";position:absolute;left:50%;top:2px;width:2px;height:9px;margin-left:-1px;background:var(--text)}
+#stage .msa button{min-width:22px;min-height:22px;padding:1px 3px}#stage .msa img.tint{width:14px;height:14px}#stage .msa button span{display:none}
+.marquee{position:fixed;z-index:40;pointer-events:none;border:1px solid #2f7fd6;background:rgba(47,127,214,.28)}
+#stage .head [hidden]{display:none!important}
+#stage .track .head,#stage .autorow .head{align-items:stretch;text-align:left}.hline b{text-align:left}.hline{width:100%}
+#stage .msa{flex:none}
+
+/* resizable rows and fades */
+#stage .track .head,#stage .autorow .head{overflow:hidden}
+.sizer{position:absolute;left:0;right:0;bottom:0;height:6px;cursor:ns-resize;touch-action:none}
+.sizer:hover{background:var(--accent)}
+#stage .compact .head{flex-direction:row;align-items:center;gap:6px;padding:4px 6px}
+#stage .compact .head>.hline{flex:1;min-width:0;width:auto}
+#stage .compact .head>.hline+.hline{flex:none;width:auto}
+#stage .compact .head>.hline+.hline>:not(.msa){display:none}
+#stage .compact .head>.wide,#stage .compact .head>.deltrack{display:none}
+#stage .compact .head>.sizer{display:block}
+#stage .compact .head .more,#stage .compact .head .spec,#stage .compact .lane>.clip .fades{display:none}
+#stage .compact .head .deltrack{display:none}
+.head .spec{border:0;background:none;min-width:22px;min-height:18px;padding:0}.head .spec.on{color:var(--accent)}
+.fades{position:absolute;inset:0;pointer-events:none;z-index:2}.fades svg{width:100%;height:100%;overflow:visible}
+.fades path{fill:none;stroke:#fff;stroke-width:1.5;vector-effect:non-scaling-stroke}
+.fades i{position:absolute;width:10px;height:10px;margin:0 0 0 -5px;border-radius:50%;background:#fff;border:1px solid #000;pointer-events:auto;cursor:ew-resize;touch-action:none}
+.fades i.bend{margin-top:-5px;cursor:ns-resize;background:#ffd24a}.fades i[hidden]{display:none}
+
+/* sticky headers stay above clip labels, trim handles and fades */
+#stage .track .head,#stage .autorow .head{position:sticky;left:0;z-index:12}
+#stage #ruler{z-index:13}
+.lanerow .head{font-size:11px;justify-content:flex-start}
+.elev{position:relative;width:14px;height:60px;margin:4px auto;border:1px solid var(--line);border-radius:7px}
+.elev i{position:absolute;left:1px;width:10px;height:10px;margin-bottom:-5px;border-radius:50%;background:var(--accent)}
+
+/* collapsible right properties panel */
+body.props-hidden {
+    grid-template-columns: 300px 1fr 0px;
+}
+body.props-hidden #side {
+    display: none;
+}
+
+/* timecode/beats toggle button */
+#clockmode {
+    font: 600 11px "Roboto Mono", Inconsolata, monospace;
+    padding: 3px 8px;
+    min-height: 26px;
+}
+#clockmode.beats {
+    background: var(--accent);
+    color: var(--bg);
+}
+
+/* clickable FX rack rows */
+#buses .busrow {
+    cursor: pointer;
+    padding: 3px 4px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+}
+#buses .busrow:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+#buses .busrow.active {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-color: var(--accent);
+}
+#rack .preset-bar {
+    display: flex;
+    gap: 4px;
+    margin: 6px 0;
+}
+#rack .preset-bar button {
+    flex: 1;
+    font-size: 11px;
+    min-height: 26px;
+    padding: 2px 6px;
+}
+
+/* clickable FX track headers in timeline */
+.fxrow .head {
+    cursor: pointer;
+}
+.fxrow.selected .head {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+/* automation lane header with delete button */
+.lanerow .head {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 4px;
+}
+.lanerow .head span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.lanerow .delauto {
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    flex: none;
+}
+.lanerow .delauto:hover {
+    background: #ff3b30;
+    color: #fff;
+}
+
+/* track kind icon in header */
+.hline img.kind-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+/* size snap badge while resizing */
+.sizer-badge {
+    position: fixed;
+    z-index: 80;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: var(--accent);
+    color: var(--bg);
+    font: 600 11px "Roboto", sans-serif;
+    pointer-events: none;
+    box-shadow: 0 2px 8px #0006;
+}
+
+/* master row resizer */
+.masterrow .head {
+    position: sticky;
+    left: 0;
+    z-index: 12;
+}
+
+/* master panel visualizer */
+#visbox {
+    margin: 8px 0 4px;
+}
+#visbox .visbar {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+#visbox .visbar select {
+    flex: 1;
+    min-width: 0;
+}
+#viscanvas {
+    display: block;
+    width: 100%;
+    height: 110px;
+    background: #101214;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+/* Video Track & Picture-in-Picture preview */
+#videopip {
+    position: fixed;
+    right: 20px;
+    bottom: 44px;
+    width: 396px;
+    min-width: 220px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px #0009;
+    z-index: 70;
+    overflow: hidden;
+    resize: horizontal;
+}
+#videopip[hidden] { display: none; }
+#videopip .pip-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    background: color-mix(in srgb, var(--bg) 70%, var(--panel));
+    border-bottom: 1px solid var(--line);
+    cursor: move;
+    user-select: none;
+}
+#videopip .pip-title {
+    font-size: 12px;
+    font-weight: 600;
+    flex: 1;
+}
+#videopip .pip-res {
+    font: 600 10px "Roboto Mono", monospace;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--accent);
+}
+#videopip .pip-head button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+}
+#videopip .pip-body {
+    position: relative;
+    background: #000;
+    aspect-ratio: 16 / 9;
+    display: grid;
+    place-items: center;
+}
+#pip_video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+}
+#videopip .pip-empty {
+    position: absolute;
+    color: #999;
+    font-size: 12px;
+    pointer-events: none;
+}
+.clip.video-clip {
+    background: linear-gradient(135deg, #2d3e50, #4b3a66) !important;
+    border-color: #9b82f3 !important;
+}

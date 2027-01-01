@@ -88,3 +88,5 @@ function formatParam(v, unit = '') {
 // volume-like effect parameters read in decibels
 for (const [, , params] of Object.values(FX))
   for (const p of params) if (p[5] === '%' && /^(setDry|setWet|wet|mix|setDelayGain|set\w+Output)$/.test(p[0])) p[5] = 'gain';
+
+const prefs = () => JSON.parse(localStorage.getItem('settings') || '{}');

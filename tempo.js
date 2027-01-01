@@ -6,7 +6,7 @@ function syncTempo() { $('bpm').value = master.bpm || 120; $('sig').value = mast
   const el = id => document.getElementById(id); // runs before renderer.js
   const box = document.createElement('div');
   box.id = 'tempo'; box.className = 'group';
-  box.innerHTML = `<input type="number" id="bpm" min="20" max="300" title="BPM"><span>BPM</span>
+  box.innerHTML = `<button id="clockmode" title="Switch between Timecode and Beats">TC</button><input type="number" id="bpm" min="20" max="300" title="BPM"><span>BPM</span>
     <select id="sig" title="Time signature">${['2/4', '3/4', '4/4', '5/4', '6/8', '7/8', '12/8'].map(s => `<option>${s}</option>`).join('')}</select><span id="barpos">1.1</span>`;
   el('clock').after(box);
   el('bpm').onchange = e => { master.bpm = Math.max(20, Math.min(300, Number(e.target.value) || 120)); syncTempo(); render(); };

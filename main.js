@@ -20,6 +20,10 @@ let mainWindow;
 let aboutWindow = [null, null]; // [About App, About Electron]
 let consoleWindow;
 let consoleVisible = false;
+let currentMenu = null;
+let exporting = false;
+let loadingBusy = false;
+
 // keep originals
 const originalConsole = {
   log: console.log,
@@ -34,18 +38,39 @@ let isDarkMode = nativeTheme.shouldUseDarkColors;
 let isCrashed = false;
 
 function setConsoleMenuChecked(checked) {
-  /*
-  const item = mainWindowMenu?.getMenuItemById("showConsole");
-  if (item) item.checked = checked;
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindowMenu)
-    mainWindow.setMenu(mainWindowMenu);
-  */
+  consoleVisible = !!checked;
+  // Keep the source template in sync so future menu rebuilds preserve the state
+  const viewMenu = menu.find((m) => m.label === "View");
+  const templateItem = viewMenu?.submenu?.find((i) => i.id === "showConsole");
+  if (templateItem) templateItem.checked = consoleVisible;
+  // Update the active menu bar item and re-apply on Windows if not locked
+  if (exporting || loadingBusy) return;
+  const activeMenu = Menu.getApplicationMenu() || currentMenu;
+  const liveItem = activeMenu?.getMenuItemById("showConsole");
+  if (liveItem) liveItem.checked = consoleVisible;
+  if (currentMenu && currentMenu !== activeMenu) {
+    const curItem = currentMenu.getMenuItemById("showConsole");
+    if (curItem) curItem.checked = consoleVisible;
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && activeMenu) {
+    mainWindow.setMenu(activeMenu);
+  }
 }
 
-function sendToConsoleWindow(type, args) {
+function toggleConsoleWindow() {
   if (!consoleWindow || consoleWindow.isDestroyed()) return;
+  if (consoleWindow.isVisible()) consoleWindow.hide();
+  else {
+    consoleWindow.show();
+    consoleWindow.focus();
+  }
+}
 
-  consoleWindow.webContents.send("main-log", {
+ipcMain.on("toggle-console", () => toggleConsoleWindow());
+
+const _pendingConsoleLogs = [];
+function sendToConsoleWindow(type, args) {
+  const payload = {
     event: type,
     msg: args
       .map((a) =>
@@ -53,7 +78,13 @@ function sendToConsoleWindow(type, args) {
       )
       .join(" "),
     time: new Date().toISOString(),
-  });
+  };
+  if (!consoleWindow || consoleWindow.isDestroyed() || consoleWindow.webContents.isLoading()) {
+    _pendingConsoleLogs.push({ channel: "main-log", payload });
+    if (_pendingConsoleLogs.length > 200) _pendingConsoleLogs.shift();
+    return;
+  }
+  consoleWindow.webContents.send("main-log", payload);
 }
 
 console.log = (...args) => {
@@ -131,20 +162,17 @@ function createConsole() {
     });
     consoleWindow.webContents.on("will-navigate", (event, url) => {
       if (
-        !consoleWindow.isDestroyed &&
+        !consoleWindow.isDestroyed() &&
         url !== consoleWindow.webContents.getURL()
       ) {
         event.preventDefault();
         shell.openExternal(url);
       }
     });
-    consoleWindow.webContents.on("did-start-navigation", (e) => {
-      e.preventDefault();
-      restartApp();
-    });
     consoleWindow.on("close", (e) => {
       e.preventDefault();
       consoleWindow.hide();
+      setConsoleMenuChecked(false);
     });
     consoleWindow.on("show", () => setConsoleMenuChecked(true));
     consoleWindow.on("hide", () => setConsoleMenuChecked(false));
@@ -392,12 +420,16 @@ const menu = [
   {
     label: "File",
     submenu: [
+      item("New Project", "CmdOrCtrl+N", "new"),
       item("Open Project…", "CmdOrCtrl+O", "open"),
       item("Save", "CmdOrCtrl+S", "save"),
       item("Save As…", "CmdOrCtrl+Shift+S", "saveas"),
       sep,
+      item("Metadata…", null, "metadata"),
+      sep,
       item("Import Audio…", "CmdOrCtrl+I", "audio"),
       item("Import MIDI…", "CmdOrCtrl+M", "midi"),
+      item("Import Raw Audio…", null, "import-raw"),
       item("Export…", "CmdOrCtrl+E", "export"),
       sep,
       item("Settings…", "CmdOrCtrl+,", "settings"),
@@ -413,11 +445,63 @@ const menu = [
   {
     label: "Edit",
     submenu: [
-      item("Add Track", "CmdOrCtrl+T", "add"),
+      item("Undo", "CmdOrCtrl+Z", "undo"),
+      item("Redo", "CmdOrCtrl+Shift+Z", "redo"),
+      sep,
       item("Copy", "CmdOrCtrl+C", "copy"),
       item("Paste", "CmdOrCtrl+V", "paste"),
+      item("Duplicate Clip", "CmdOrCtrl+J", "duplicate"),
+      item("Select All", "CmdOrCtrl+A", "selectall"),
+      item("Deselect", "CmdOrCtrl+D", "deselect"),
+      sep,
       item("Split Clip", "S", "split"),
       item("Delete Clip", "Delete", "del"),
+      sep,
+      item("Trim Start to Playhead", "Alt+[", "trim-start"),
+      item("Trim End to Playhead", "Alt+]", "trim-end"),
+      item("Move Start to Playhead", "[", "move-start"),
+      item("Move End to Playhead", "]", "move-end"),
+    ],
+  },
+  {
+    label: "Tracks",
+    submenu: [
+      {
+        label: "Add Track",
+        submenu: [
+          item("Mono Track", null, "add-mono"),
+          item("Stereo Track", null, "add-stereo"),
+          item("Multichannel Track (7.1)", null, "add-multi"),
+          item("MIDI Track", null, "add-midi-track"),
+          item("Video Track", null, "add-video"),
+        ],
+      },
+      item("Add Effects Track", null, "add-fx-bus"),
+      item("Add MIDI Clip", null, "add-midi"),
+      sep,
+      item("Duplicate Track", "CmdOrCtrl+Shift+J", "dup-track"),
+      item("Delete Current Track", null, "del-track"),
+    ],
+  },
+  {
+    label: "Generate",
+    submenu: [
+      item("Noise…", null, "gen-noise"),
+      item("Oscillator…", null, "gen-osc"),
+      item("Chirp / Sweep…", null, "gen-chirp"),
+      item("Silence…", null, "gen-silence"),
+      item("DTMF Tone…", null, "gen-dtmf"),
+      item("7.1 Channel Test…", null, "gen-test71"),
+    ],
+  },
+  {
+    label: "Effects",
+    submenu: [
+      item("Load Effect Preset…", null, "fx-load-preset"),
+      item("Save Effect Preset…", null, "fx-save-preset"),
+      sep,
+      item("Master Effects", null, "fx-master"),
+      item("Clear Effects on Current Target", null, "fx-clear"),
     ],
   },
   {
@@ -426,6 +510,12 @@ const menu = [
       item("Play / Pause", "Space", "toggle"),
       item("Stop", "Enter", "stop"),
       item("Record", "R", "record"),
+      sep,
+      item("Toggle Loop", "L", "loop"),
+      item("Toggle Metronome", null, "metro"),
+      sep,
+      item("Previous Label / Start", null, "prev"),
+      item("Next Label / End", null, "next"),
     ],
   },
   {
@@ -433,7 +523,30 @@ const menu = [
     submenu: [
       item("Zoom In", "CmdOrCtrl+=", "zin"),
       item("Zoom Out", "CmdOrCtrl+-", "zout"),
+      sep,
       item("Toggle Snap", "N", "snap"),
+      item("Toggle Timecode / Beats", null, "clockmode"),
+      item("Toggle Continuous Scroll", null, "toggle-cscroll"),
+      item("Toggle Properties Panel", null, "toggle-props"),
+      item("Toggle Video PiP", null, "toggle-pip"),
+      sep,
+      {
+        label: "Row Size",
+        submenu: [
+          item("Small", null, "size-small"),
+          item("Default", null, "size-default"),
+          item("Big", null, "size-big"),
+        ],
+      },
+      sep,
+      {
+        id: "showConsole",
+        label: "Developer Console",
+        type: "checkbox",
+        checked: false,
+        accelerator: "Ctrl+Shift+D",
+        click: () => toggleConsoleWindow(),
+      },
     ],
   },
   {
@@ -682,6 +795,16 @@ const ABOUTELECTRON = (event) => {
 
 let closeAsking = false;
 async function CloseWindowConfirm() {
+  if (exporting || loadingBusy) {
+    dialog.showMessageBox(mainWindow, {
+      type: "warning",
+      title: "Digital TrueSurround Studio",
+      message: exporting
+        ? "Can't perform this action, the export is ongoing, please wait."
+        : "Can't perform this action while a project is loading, please wait.",
+    });
+    return;
+  }
   if (closeAsking || !mainWindow || mainWindow.isDestroyed()) return;
   closeAsking = true;
   const inPage = (code) => mainWindow.webContents.executeJavaScript(code);
@@ -693,11 +816,24 @@ async function CloseWindowConfirm() {
       cancelId: 0,
       title: "Digital TrueSurround Studio",
       message: "What are you going to do?",
-      detail: "Unsaved changes are saved first.",
     });
     if (response === 0) return;
-    // save if needed; cancelling the Save dialog keeps the app open
-    if (!(await inPage("isDirty() ? save(false).then(() => !isDirty()) : true"))) return;
+    // Ask to save only if there are unsaved changes; Cancel keeps the app open
+    const dirty = await inPage("isDirty()");
+    if (dirty) {
+      const saveChoice = await dialog.showMessageBox(mainWindow, {
+        type: "question",
+        message: "Save changes to this project?",
+        detail: "Unsaved changes will be lost.",
+        buttons: ["Save", "Don't save", "Cancel"],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (saveChoice.response === 2) return;
+      if (saveChoice.response === 0) {
+        if (!(await inPage("save(false).then(() => !isDirty())"))) return;
+      }
+    }
     if (response === 2) await inPage("localStorage.removeItem('lastProject')");
     mainWindow.webContents.session.flushStorageData();
     if (response === 3) app.relaunch();
@@ -723,6 +859,7 @@ function createWindow() {
       nodeIntegration: true,
       nodeIntegrationInWorker: true,
       preload: path.join(__dirname, "preload.js"),
+      backgroundThrottling: false,
     },
   });
 
@@ -928,7 +1065,7 @@ let SUPPORTED_IMAGEFILES = [
   "apng",
 ];
 
-const PROJECT_FILES = /\.(truesrs|wav|mp3|flac|ogg|m4a|mid|midi|webm|aac|opus|aiff|aif|caf|wma|mp4)$/i;
+const PROJECT_FILES = /\.(truesrs|truesrsfx|wav|mp3|flac|ogg|m4a|mid|midi|webm|aac|opus|aiff|aif|caf|wma|mp4)$/i;
 let rendererReady = false;
 const waitingFiles = [];
 ipcMain.on("renderer-ready", () => {
@@ -985,9 +1122,20 @@ async function createWindows() {
 
 let colorWindow;
 
+ipcMain.on("devconsole-ready", () => {
+  if (!consoleWindow || consoleWindow.isDestroyed()) return;
+  while (_pendingConsoleLogs.length) {
+    const item = _pendingConsoleLogs.shift();
+    consoleWindow.webContents.send(item.channel, item.payload);
+  }
+});
+
 ipcMain.on("renderer-log", (event, payload) => {
-  if (consoleWindow && !consoleWindow.isDestroyed()) {
+  if (consoleWindow && !consoleWindow.isDestroyed() && !consoleWindow.webContents.isLoading()) {
     consoleWindow.webContents.send("renderer-log", payload);
+  } else {
+    _pendingConsoleLogs.push({ channel: "renderer-log", payload });
+    if (_pendingConsoleLogs.length > 200) _pendingConsoleLogs.shift();
   }
 
   if (payload.event == "clear") {
@@ -1172,22 +1320,14 @@ if (!gotTheLock) {
         ],
     );
 
-    mainWindow.setMenu(Menu.buildFromTemplate(menu));
+    currentMenu = Menu.buildFromTemplate(menu);
+    mainWindow.setMenu(currentMenu);
   });
 }
 
+global.isMenuLocked = () => exporting || loadingBusy;
+global.rebuildMenu = () => applyMenuLock();
 require("./recent")(menu, () => mainWindow);
-const generateItem = (label, id) => ({
-  label,
-  click: () => mainWindow.webContents.send("menu", id),
-});
-menu.splice(menu.length - 1, 0, {
-  label: "Generate",
-  submenu: [
-    generateItem("Noise…", "gen-noise"),
-    generateItem("Oscillator…", "gen-osc"),
-  ],
-});
 
 ipcMain.handle("open", (e, o) => dialog.showOpenDialog(mainWindow, o));
 ipcMain.handle("save", (e, o) => dialog.showSaveDialog(mainWindow, o));
@@ -1229,6 +1369,91 @@ ipcMain.on("theme", (e, theme) => (nativeTheme.themeSource = theme));
 ipcMain.on("settings-changed", () =>
   mainWindow.webContents.send("settings-changed"),
 );
+
+// ---- Separate Piano Roll Window ----
+let pianoRollWin = null;
+ipcMain.on("open-piano-roll", (_e, payload) => {
+  if (pianoRollWin && !pianoRollWin.isDestroyed()) {
+    pianoRollWin.focus();
+    pianoRollWin.webContents.send("piano-roll-data", payload);
+    return;
+  }
+  pianoRollWin = new BrowserWindow({
+    title: "Piano Roll",
+    width: 1080,
+    height: 700,
+    minWidth: 760,
+    minHeight: 480,
+    icon: path.join(__dirname, "icon.png"),
+    parent: mainWindow,
+    autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
+    show: false,
+  });
+  pianoRollWin.removeMenu();
+  pianoRollWin.loadFile("piano-roll.html");
+  pianoRollWin.on("closed", () => (pianoRollWin = null));
+  pianoRollWin.webContents.once("did-finish-load", () => {
+    pianoRollWin.webContents.send("piano-roll-data", payload);
+    pianoRollWin.show();
+  });
+});
+ipcMain.on("piano-roll-save", (_e, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("piano-roll-save", payload);
+  }
+});
+ipcMain.on("piano-roll-preview", (_e, payload) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("piano-roll-preview", payload);
+  }
+});
+ipcMain.on("piano-roll-transport", (_e, cmd) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("menu", cmd);
+  }
+});
+
+// ---- External Video Picture-in-Picture Window ----
+let videoPipWin = null;
+ipcMain.on("video-pip-open", (_e, show) => {
+  if (show === false) {
+    if (videoPipWin && !videoPipWin.isDestroyed()) videoPipWin.hide();
+    return;
+  }
+  if (videoPipWin && !videoPipWin.isDestroyed()) {
+    videoPipWin.show();
+    videoPipWin.focus();
+    return;
+  }
+  videoPipWin = new BrowserWindow({
+    title: "Video Preview",
+    width: 480,
+    height: 300,
+    minWidth: 260,
+    minHeight: 180,
+    alwaysOnTop: true,
+    icon: path.join(__dirname, "icon.png"),
+    autoHideMenuBar: true,
+    webPreferences: { nodeIntegration: true, contextIsolation: false },
+    show: false,
+  });
+  videoPipWin.removeMenu();
+  videoPipWin.loadFile("video-pip.html");
+  videoPipWin.on("closed", () => {
+    videoPipWin = null;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("video-pip-closed");
+  });
+  videoPipWin.webContents.once("did-finish-load", () => {
+    videoPipWin.show();
+  });
+});
+ipcMain.on("video-pip-sync", (_e, payload) => {
+  if (videoPipWin && !videoPipWin.isDestroyed() && videoPipWin.isVisible()) {
+    videoPipWin.webContents.send("video-pip-sync", payload);
+  }
+});
+
 app.on("window-all-closed", () => app.quit());
 
 // block reload and navigation in every window
@@ -1243,4 +1468,31 @@ app.on("web-contents-created", (event, contents) => {
     )
       e.preventDefault();
   });
+});
+
+// menus and closing are locked while an export or project load runs
+function applyMenuLock() {
+  const locked = exporting || loadingBusy;
+  const reason = exporting ? "Export in progress…" : "Loading project…";
+  const viewMenu = menu.find((m) => m.label === "View");
+  const templateItem = viewMenu?.submenu?.find((i) => i.id === "showConsole");
+  if (templateItem) templateItem.checked = consoleVisible;
+  const template = locked
+    ? menu.map((m) => ({
+        label: m.label || " ",
+        submenu: [{ label: reason, enabled: false }],
+      }))
+    : menu;
+  const built = Menu.buildFromTemplate(template);
+  currentMenu = built;
+  Menu.setApplicationMenu(built);
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setMenu(built);
+}
+ipcMain.on("exporting", (event, busy) => {
+  exporting = !!busy;
+  applyMenuLock();
+});
+ipcMain.on("busy", (event, busy) => {
+  loadingBusy = !!busy;
+  applyMenuLock();
 });

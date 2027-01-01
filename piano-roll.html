@@ -1,0 +1,204 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Piano Roll</title>
+    <link rel="stylesheet" href="truescene-component.css" />
+    <link rel="stylesheet" href="override.css" />
+    <link rel="stylesheet" href="material-controls.css" />
+    <link rel="stylesheet" href="material-slider.css" />
+    <link rel="stylesheet" href="material-textbox.css" />
+    <link rel="stylesheet" href="fonts.css" />
+    <style>
+      body {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        overflow: hidden;
+        font: 13px/1.4 "Roboto", system-ui, sans-serif;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+      header h4 {
+        margin: 0;
+        margin-right: 8px;
+        font-size: 14px;
+        color: var(--text);
+      }
+      header label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+      }
+      header select, header input[type="number"] {
+        width: auto;
+        min-width: 72px;
+      }
+      #pr_grid_wrap {
+        flex: 1;
+        display: flex;
+        overflow: auto;
+        min-height: 0;
+        border-bottom: 1px solid var(--line);
+      }
+      #pr_keys {
+        position: sticky;
+        left: 0;
+        z-index: 3;
+        width: 44px;
+        flex: none;
+        background: var(--panel);
+        border-right: 1px solid var(--line);
+        font-size: 9px;
+      }
+      #pr_keys div {
+        height: 12px;
+        line-height: 12px;
+        padding-right: 4px;
+        text-align: right;
+        box-sizing: border-box;
+        border-bottom: 1px solid var(--line);
+        cursor: pointer;
+      }
+      #pr_keys div.sharp {
+        background: color-mix(in srgb, var(--text) 14%, var(--panel));
+      }
+      #pr_grid {
+        position: relative;
+        flex: none;
+        background-image:
+          linear-gradient(90deg, var(--line) 1px, transparent 1px),
+          linear-gradient(var(--line) 1px, transparent 1px);
+      }
+      #pr_grid .note {
+        position: absolute;
+        height: 11px;
+        background: var(--accent);
+        border-radius: 2px;
+        border-right: 4px solid #0006;
+        box-sizing: border-box;
+        cursor: move;
+      }
+      #pr_events {
+        background: var(--panel);
+        padding: 8px 12px;
+        border-top: 1px solid var(--line);
+      }
+      .ev-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .ev-toolbar label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+      }
+      #pr_ev_view {
+        overflow-x: auto;
+        overflow-y: hidden;
+        border: 1px solid var(--line);
+        background: var(--bg);
+      }
+      #pr_ev_svg {
+        display: block;
+      }
+      #pr_ev_svg line { stroke: var(--line); }
+      #pr_ev_svg polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
+      #pr_ev_svg path { fill: var(--accent); cursor: grab; }
+      #pr_ev_svg text { font-size: 9px; fill: var(--muted); }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 12px;
+        background: var(--panel);
+        border-top: 1px solid var(--line);
+        font-size: 11px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h4 id="pr_title">Piano Roll</h4>
+      <button id="pr_play" title="Play / Pause (Space)"><img src="icons/monosource/play.svg" class="tint" alt="Play / Pause"></button>
+      <button id="pr_stop" title="Stop (Enter)"><img src="icons/monosource/stop.svg" class="tint" alt="Stop"></button>
+      <button id="pr_undo" title="Undo (Ctrl+Z)"><img src="icons/monosource/undo.svg" class="tint" alt="Undo"></button>
+      <button id="pr_redo" title="Redo (Ctrl+Shift+Z)"><img src="icons/monosource/redo.svg" class="tint" alt="Redo"></button>
+      <button id="pr_zout" title="Zoom out (Ctrl+-)"><img src="icons/monosource/zoom-out.svg" class="tint" alt="Zoom out"></button>
+      <button id="pr_zin" title="Zoom in (Ctrl+=)"><img src="icons/monosource/zoom-in.svg" class="tint" alt="Zoom in"></button>
+      <label>Channel
+        <select id="pr_ch"></select>
+      </label>
+      <label>Drum Kit
+        <input type="checkbox" class="switch" id="pr_drum" />
+      </label>
+      <label>Snap
+        <select id="pr_snap">
+          <option value="0">Off</option>
+          <option value="1">1 beat</option>
+          <option value="0.5">1/2 beat</option>
+          <option value="0.25" selected>1/4 beat</option>
+          <option value="0.125">1/8 beat</option>
+        </select>
+      </label>
+      <span style="flex:1"></span>
+      <button id="pr_apply" class="on">Apply</button>
+      <button id="pr_close">Close</button>
+    </header>
+
+    <div id="pr_grid_wrap">
+      <div id="pr_keys"></div>
+      <div id="pr_grid"></div>
+    </div>
+
+    <div id="pr_events">
+      <div class="ev-toolbar">
+        <label>Event
+          <select id="pr_ev_kind">
+            <option value="v">Velocity (Notes)</option>
+            <option value="program">Program Change (0–127)</option>
+            <option value="0">Coarse Bank Select (CC0)</option>
+            <option value="pitch">Pitch Wheel (0–16383)</option>
+            <option value="10">Pan (CC10)</option>
+            <option value="7">Volume (CC7)</option>
+            <option value="11">Expression (CC11)</option>
+            <option value="1">Modulation (CC1)</option>
+            <option value="64">Sustain (CC64)</option>
+          </select>
+        </label>
+        <label>Value
+          <input type="number" id="pr_ev_val" min="0" max="127" value="64" style="width:76px" />
+        </label>
+        <button id="pr_ev_add">+ Add at 0.00s</button>
+        <label style="margin-left:auto">Playhead (s)
+          <input type="number" id="pr_ev_time" min="0" step="0.05" value="0" style="width:76px" />
+        </label>
+      </div>
+      <div id="pr_ev_view">
+        <svg id="pr_ev_svg" height="92"></svg>
+      </div>
+    </div>
+
+    <footer>
+      <span>Click grid to add note • Shift+Click note to duplicate • Drag to move • Drag right edge to resize • Right-click to delete</span>
+      <span id="pr_status">Ready</span>
+    </footer>
+    <script src="piano-roll.js"></script>
+  </body>
+</html>

@@ -149,7 +149,7 @@
       left: 0px;
       padding: 2px 6px;
       font-size: 14px;
-      font-family: "Inconsolata", ui-monospace, monospace;
+      font-family: "Inconsolata", Inconsolata, monospace;
       font-weight: bold;
       background: var(--background);
       z-index: 2;
@@ -470,7 +470,7 @@
 
   #console {
     position: absolute;
-    font-family: "Inconsolata", ui-monospace, Consolas, monospace !important;
+    font-family: "Inconsolata", Inconsolata, Consolas, monospace !important;
     font-size: 15px;
     top: calc(32px);
     margin: 8px;
@@ -596,7 +596,7 @@
 
   #tableparent {
     position: absolute;
-    font-family: "Inconsolata", ui-monospace, Consolas, monospace;
+    font-family: "Inconsolata", Inconsolata, Consolas, monospace;
     font-size: 16px;
     top: calc(32px + var(--topbarheight));
     overflow-x: hidden;
@@ -613,7 +613,7 @@
 
   #broadcast {
     position: absolute;
-    font-family: "Inconsolata", ui-monospace, Consolas, monospace;
+    font-family: "Inconsolata", Inconsolata, Consolas, monospace;
     font-size: 16px;
     top: calc(32px + var(--topbarheight));
     left: 50%;

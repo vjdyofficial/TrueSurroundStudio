@@ -34,7 +34,29 @@ function routeSurround(ac, t, source, bus) {
     input.channelCount = 1; input.channelCountMode = 'explicit';
     if (src === 'mix') source.connect(input); else split.connect(input, Number(src) - 1);
     const outs = CH.map((n, i) => { const g = ac.createGain(); input.connect(g).connect(bus, 0, i); return g; });
-    return () => gains({ ...t, x: t[x], y: t[y], lfe: d ? 0 : t.lfe }).forEach((v, i) => outs[i].gain.value = v);
+    const at = (px, py) => gains({ ...t, x: px, y: py, lfe: d ? 0 : t.lfe, csend: d ? 0 : t.csend });
+    const xs = t.auto?.[x] || [], ys = t.auto?.[y] || [];
+    if (xs.length || ys.length) { // automated position: schedule a curve for every speaker
+      const value = (list, time, fixed) => {
+        if (!list.length) return fixed;
+        const n = list.findIndex(p => p.t > time);
+        if (n === 0) return list[0].v;
+        if (n < 0) return list[list.length - 1].v;
+        const a = list[n - 1], b = list[n];
+        return a.v + (b.v - a.v) * (time - a.t) / (b.t - a.t);
+      };
+      (ac.jobs ||= []).push((from, when) => {
+        const last = Math.max(...[...xs, ...ys].map(p => p.t)), length = Math.max(0.05, last - from), steps = Math.ceil(length * 50) + 1;
+        const curves = outs.map(() => new Float32Array(steps));
+        for (let s = 0; s < steps; s++) {
+          const time = from + length * s / (steps - 1);
+          at(value(xs, time, t[x]), value(ys, time, t[y])).forEach((v, i) => curves[i][s] = v);
+        }
+        outs.forEach((g, i) => g.gain.setValueCurveAtTime(curves[i], when, length));
+      });
+      return () => {};
+    }
+    return () => at(t[x], t[y]).forEach((v, i) => outs[i].gain.value = v);
   });
   return () => dots.forEach(f => f());
 }
@@ -51,7 +73,7 @@ function radar(t) {
   const box = document.createElement('div');
   box.id = 'pad'; box.className = 'radar';
   box.innerHTML = `<svg viewBox="0 0 240 240">${[92, 61, 31].map(shape).join('')}<path class="ring" d="M120 28V212M28 120H212"/>
-    <path class="sweep" d="M120 120L120 28A92 92 0 0 1 185 55Z"/>
+    <g class="shapes"></g>
     ${pos.map((p, i) => p ? `<g class="spk" data-ch="${i}" transform="translate(${S(p[0] * 1.12)} ${Y(p[1] * 1.12)})"><path d="${SPEAKER}" transform="rotate(${Math.atan2(-p[0], p[1]) * 180 / Math.PI - 90})"/><text y="17">${CH[i]}</text></g>` : '').join('')}
     ${dots.map((d, i) => `<g class="dot" data-d="${i}"><circle r="9"/><text y="3.5">${i + 1}</text></g>`).join('')}</svg>`;
   pad.replaceWith(box);
@@ -68,6 +90,9 @@ function radar(t) {
   });
   const svg = box.querySelector('svg');
   const paint = () => {
+    const reach = 18 + 74 * (t.far || 0); // near / far range
+    svg.querySelector('.shapes').innerHTML = (t.layout === 'itu' ? `<circle class="range" cx="120" cy="120" r="${reach}"/>` : `<rect class="range" x="${120 - reach}" y="${120 - reach}" width="${2 * reach}" height="${2 * reach}"/>`) +
+      dots.map(([x, y]) => `<circle class="spread" cx="${S(t[x])}" cy="${Y(t[y])}" r="${14 + 80 * (t.spread || 0)}"/>`).join('');
     dots.forEach(([x, y], i) => svg.querySelector(`[data-d="${i}"]`).setAttribute('transform', `translate(${S(t[x])} ${Y(t[y])})`));
     const all = dots.map(([x, y]) => gains({ ...t, x: t[x], y: t[y] }));
     svg.querySelectorAll('.spk').forEach(el => el.style.opacity = 0.2 + 0.8 * Math.min(1, Math.max(...all.map(g => g[el.dataset.ch])) * 1.4));
@@ -81,7 +106,9 @@ function radar(t) {
       let px = clamp(((m.clientX - r.left) / r.width * 240 - 120) / 92), py = clamp((120 - (m.clientY - r.top) / r.height * 240) / 92);
       const len = Math.hypot(px, py);
       if (t.layout === 'itu' && len > 1) { px /= len; py /= len; }
-      t[x] = px; t[y] = py; paint(); remix();
+      t[x] = px; t[y] = py;
+      if (typeof upsertAutoPoint === 'function') { upsertAutoPoint(t, x, px); upsertAutoPoint(t, y, py); }
+      paint(); remix();
     };
     svg.setPointerCapture(e.pointerId); move(e); svg.onpointermove = move;
     svg.onpointerup = () => svg.onpointermove = null;
