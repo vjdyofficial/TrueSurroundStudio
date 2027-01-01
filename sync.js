@@ -1,6 +1,7 @@
 // pitch, tuning and clip speed are rendered ahead with FFmpeg, so nothing adds latency
 const variants = new Map(), working = new Map();
 const ratioOf = t => 2 ** ((t.pitch || 0) / 12) * (t.tune || 440) / 440;
+const speedPitchRatio = c => c.preservePitch === false ? c.speed || 1 : 1;
 function tempoFilter(x) {
   const steps = [];
   while (x < 0.5) { steps.push(0.5); x /= 0.5; }
@@ -39,7 +40,7 @@ async function prepareShifts() {
     if (!buf) continue; // oscillator instrument
     status('Preparing audio…');
     if (!c.notes) await prepareShift(buf, c.speed || 1, 1);
-    await prepareShift(buf, c.notes ? 1 : c.speed || 1, ratioOf(t));
+    await prepareShift(buf, c.notes ? 1 : c.speed || 1, ratioOf(t) * (c.notes ? 1 : speedPitchRatio(c)));
   }
 }
 
@@ -47,11 +48,16 @@ async function prepareShifts() {
 async function setSpeed() {
   const list = chosen().filter(c => c.file);
   if (!list.length) return snack('Speed applies to audio clips');
-  const r = await form('Clip speed', [['v', 'Speed (0.25 to 4)', 'number', list[0].speed || 1]]);
+  const r = await form('Clip speed', [
+    ['v', 'Speed (0.25 to 4)', 'number', list[0].speed || 1],
+    ['preservePitch', 'Preserve original pitch', 'checkbox', list[0].preservePitch !== false]
+  ]);
   if (!r) return;
   const speed = Math.max(0.25, Math.min(4, Number(r.v) || 1));
   for (const c of list) {
-    await prepareShift(sourceOf(c), speed, 1);
+    c.preservePitch = r.preservePitch;
+    const track = tracks.find(t => t.clips.includes(c)) || {};
+    await prepareShift(sourceOf(c), speed, ratioOf(track) * (c.preservePitch ? 1 : speed));
     const k = (c.speed || 1) / speed;
     c.offset *= k; c.dur *= k; c.speed = speed;
   }

@@ -418,7 +418,10 @@ moveHead = () => {
   move20();
   if (typeof syncAutoSliders === 'function') syncAutoSliders();
   if (!playing) return;
-  if (looping && range && range[1] > range[0] && head >= range[1] - 0.03 && !recorder) { head = range[0]; stop(); run(play)(); return; }
+  if (looping && range && range[1] > range[0] && !recorder) {
+    if (!reversePlayback && head >= range[1] - 0.03) { head = range[0]; stop(); run(play)(); return; }
+    if (reversePlayback && head <= range[0] + 0.03) { head = range[1]; stop(); run(play)(); return; }
+  }
   const view = $('stage'), x = head * PX, visible = Math.max(100, view.clientWidth - 200);
   if (prefs().continuousScroll) {
     view.scrollLeft = Math.max(0, x - visible * 0.5);
@@ -587,17 +590,25 @@ free = p => {
 Object.assign(ICONS, { mute: 'mute', solo: 'solo', automation: 'automation' });
 function iconButtons() {
   document.querySelectorAll('#stage .track .head').forEach(head => {
-    if (head.querySelector('.msa')) return;
-    const group = document.createElement('div');
-    group.className = 'msa';
-    const buttons = [...head.querySelectorAll('button:not(.deltrack)')];
+    let group = head.querySelector('.msa');
+    const buttons = group ? [...group.querySelectorAll('button')] : [...head.querySelectorAll('button:not(.deltrack)')];
+    if (!group) {
+      group = document.createElement('div');
+      group.className = 'msa';
+    }
+    while (buttons.length < 3) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      buttons.push(button);
+      group.appendChild(button);
+    }
     buttons.forEach((b, i) => {
       const [key, letter, title] = [['mute', 'M', 'Mute'], ['solo', 'S', 'Solo'], ['automation', 'A', 'Automation']][i] || [];
       if (!key) return;
       b.title ||= title; b.innerHTML = icon(key) + `<span>${letter}</span>`;
-      group.appendChild(b);
+      if (b.parentElement !== group) group.appendChild(b);
     });
-    head.appendChild(group);
+    if (!group.parentElement) head.appendChild(group);
   });
 }
 
@@ -962,14 +973,15 @@ function panKnob(t) {
 function trackHeads() {
   document.querySelectorAll('#stage .track').forEach((rowEl, i) => {
     const t = tracks[i], head = rowEl.querySelector('.head');
-    if (head.querySelector('.hline')) return;
+    if (head.querySelector('.track-title') && head.querySelector('.track-controls')) return;
     const kind = trackKind(t), meta = KIND_META[kind];
     const title = titleLine(kind === 'midi' ? 'midi' : 'audio', t.name || `Track ${i + 1}`, [
       ['Properties', () => { cur = i; busView = -1; masterView = false; unselected = false; setPropsOpen(true); render(); }],
       ['Effects', () => { cur = i; busView = -1; masterView = false; unselected = false; render(); openEffects(); }],
       ['Rename', async () => { const r = await form('Rename track', [['name', 'Name', 'text', t.name || '']]); if (r) { t.name = r.name.trim(); render(); } }],
       ['Duplicate track', () => { cur = i; duplicateTrack(); }],
-      ['Delete track', () => head.querySelector('.deltrack').click()]]);
+      ['Delete track', () => head.querySelector('.deltrack').click()],
+      ['Add automation lane', () => addAutomationLane(t)]]);
     // replace generic icon with the track kind icon (mono / stereo / multichannel / midi)
     const oldSvg = title.querySelector('svg');
     if (oldSvg) {
@@ -980,7 +992,8 @@ function trackHeads() {
       img.onerror = () => img.replaceWith(oldSvg);
       oldSvg.replaceWith(img);
     }
-    const controls = make('div', 'hline'), volume = make('input', 'vol');
+    title.classList.add('track-title');
+    const controls = make('div', 'hline track-controls'), volume = make('input', 'vol');
     Object.assign(volume, { type: 'range', min: 0, max: 1.5, step: 0.01, value: t.volume });
     const db = () => volume.title = 'Volume ' + (volume.value > 0 ? (20 * Math.log10(volume.value)).toFixed(1) : '-60.0') + ' dB';
     volume.oninput = () => {
@@ -1068,10 +1081,10 @@ render();
 // fades: clip.fadeIn / fadeOut in seconds, clip.curveIn / curveOut from -1 to 1
 const fadeShape = (x, curve) => Math.max(0, Math.min(1, x)) ** (4 ** (curve || 0));
 const fadeAt = (c, t) => (c.fadeIn ? fadeShape(t / c.fadeIn, c.curveIn) : 1) * (c.fadeOut ? fadeShape((c.dur - t) / c.fadeOut, c.curveOut) : 1);
-function fadeGain(ac, c, target, at, skip) {
+function fadeGain(ac, c, target, at, skip, reverse = false) {
   if (!c.fadeIn && !c.fadeOut) return target;
   const g = ac.createGain(), length = c.dur - skip;
-  g.gain.setValueCurveAtTime(Float32Array.from({ length: 1024 }, (_, i) => fadeAt(c, skip + length * i / 1023)), at, length);
+  g.gain.setValueCurveAtTime(Float32Array.from({ length: 1024 }, (_, i) => fadeAt(c, reverse ? length * (1 - i / 1023) : skip + length * i / 1023)), at, length);
   g.connect(target);
   return g;
 }
@@ -1226,6 +1239,30 @@ const LANES = { volume: ['Volume', 0, 1.5], pan: ['Pan', -1, 1], x: ['Dot 1 X', 
 for (const [k, [, min, max]] of Object.entries(LANES)) RANGE[k] = [min, max];
 const lanesOf = t => t.mode === 'surround' ? ['volume', 'x', 'y', ...(t.dots === 2 ? ['x2', 'y2'] : [])] : t.mode === 'pan' ? ['volume', 'pan'] : ['volume'];
 
+function automationLanes(owner) {
+  const supported = master.buses?.includes(owner) ? ['volume'] : lanesOf(owner);
+  const stored = Array.isArray(owner.autoLanes)
+    ? owner.autoLanes
+    : supported.filter(key => owner.auto?.[key]?.length);
+  return [...new Set(stored.filter(key => supported.includes(key)))];
+}
+
+async function addAutomationLane(owner) {
+  const available = lanesOf(owner).filter(key => !automationLanes(owner).includes(key));
+  if (!available.length) return snack('All automation lanes have already been added');
+  const labels = available.map(key => LANES[key][0]);
+  const choice = await ask('Add automation lane', [...labels, 'Cancel']);
+  const key = available[labels.indexOf(choice)];
+  if (!key) return;
+  owner.autoLanes = [...automationLanes(owner), key];
+  owner.auto ||= {};
+  owner.auto[key] ||= [];
+  if (owner.hiddenLanes) delete owner.hiddenLanes[key];
+  owner.showAuto = true;
+  render();
+  refresh();
+}
+
 const gainsFlat = gains;
 gains = t => {
   if (t.mode === 'specific') return gainsFlat(t);
@@ -1236,13 +1273,13 @@ gains = t => {
 };
 
 function removeAutoLane(owner, key, title) {
+  if (key === 'volume' || key === 'pan') return;
   const hasPoints = owner.auto?.[key]?.length > 0;
-  const isBus = master.buses?.includes(owner);
   const proceed = () => {
     if (owner.auto) delete owner.auto[key];
+    owner.autoLanes = automationLanes(owner).filter(lane => lane !== key);
     (owner.hiddenLanes ||= {})[key] = true;
-    const all = isBus ? ['volume'] : lanesOf(owner);
-    const visible = all.filter(k => !owner.hiddenLanes?.[k]);
+    const visible = automationLanes(owner).filter(k => !owner.hiddenLanes?.[k]);
     if (!visible.length) owner.showAuto = false;
     render(); refresh();
   };
@@ -1260,15 +1297,16 @@ function laneRow(owner, key, width, title) {
   const name = head.appendChild(document.createElement('span'));
   name.textContent = `${title} · ${LANES[key][0]}`;
   name.title = name.textContent;
-  const del = head.appendChild(make('button', 'delauto', '×'));
-  del.title = 'Delete automation lane';
-  del.onclick = e => { e.stopPropagation(); removeAutoLane(owner, key, title); };
+  if (key !== 'volume' && key !== 'pan') {
+    const del = head.appendChild(make('button', 'delauto', '×'));
+    del.title = 'Delete automation lane';
+    del.onclick = e => { e.stopPropagation(); removeAutoLane(owner, key, title); };
+  }
+  const menuItems = [['Clear points', () => { if (owner.auto) owner.auto[key] = []; el._paint?.(); refresh(); }]];
+  if (key !== 'volume' && key !== 'pan') menuItems.push(['Delete automation lane', () => removeAutoLane(owner, key, title)]);
   head.oncontextmenu = e => {
     e.preventDefault();
-    popMenu(e.clientX, e.clientY, [
-      ['Clear points', () => { if (owner.auto) owner.auto[key] = []; el._paint?.(); refresh(); }],
-      ['Delete automation lane', () => removeAutoLane(owner, key, title)]
-    ]);
+    popMenu(e.clientX, e.clientY, menuItems);
   };
   return el;
 }
@@ -1282,11 +1320,10 @@ function allLanes() {
     a.onclick = e => {
       e.stopPropagation();
       t.showAuto = !t.showAuto;
-      if (t.showAuto) delete t.hiddenLanes;
       render();
     };
     if (t.showAuto) {
-      const visible = lanesOf(t).filter(k => !t.hiddenLanes?.[k]);
+      const visible = automationLanes(t).filter(k => !t.hiddenLanes?.[k]);
       rowEl.after(...visible.map(k => laneRow(t, k, width, t.name || `Track ${i + 1}`)));
     }
   });
@@ -1350,6 +1387,8 @@ surroundPanel = t => {
         const list = (t.auto ||= {})[k] ||= [], old = list.find(p => Math.abs(p.t - head) < 0.01);
         if (old) old.v = t[k]; else list.push({ t: head, v: t[k] });
         list.sort((a, b) => a.t - b.t);
+        t.autoLanes = [...new Set([...automationLanes(t), k])];
+        if (t.hiddenLanes) delete t.hiddenLanes[k];
       }
       t.showAuto = true; render(); refresh();
     }]]);

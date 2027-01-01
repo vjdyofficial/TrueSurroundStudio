@@ -55,21 +55,35 @@ function sendsPanel(t) {
   box.querySelectorAll('[data-bus]').forEach(el => el.onchange = () => { t.sends[el.dataset.bus] = Number(el.value); refresh(); });
 }
 
+function trackIsSolo(t) {
+  return !!t.solo || (master.buses || []).some((b, i) => b.solo && t.sends?.[i] > 0);
+}
+
+function anyTrackSolo() {
+  return tracks.some(trackIsSolo);
+}
+
 // audio graph: returns the input node of every effects track
 function buildBuses(ac, made) {
-  return (master.buses || []).map(b => {
+  const buses = master.buses || [];
+  return buses.map((b, i) => {
     b.fx.forEach(i => i.values ||= {});
-    const input = ac.createGain(), level = ac.createGain();
+    const input = ac.createGain(), level = ac.createGain(), soloGate = ac.createGain();
     // grid and original keep all 8 channels, the other modes take stereo
     const wide = b.raw || b.mode === 'grid' || b.mode === 'original';
     input.channelCount = wide ? 8 : 2; input.channelCountMode = 'explicit';
     if (wide) input.channelInterpretation = 'discrete';
     if (regionOf(b)) return input; // runs on the master instead
-    const silent = b.mute || (master.buses.some(x => x.solo) && !b.solo);
-    level.gain.value = silent ? 0 : b.volume;
-    if (!silent && b.auto?.volume?.length) (ac.jobs ||= []).push((from, when) => schedAuto(level.gain, b.auto.volume, from, when));
-    buildChain(ac, b.fx, input, made).connect(level);
-    if (window.routeBus) routeBus(ac, b, level); else level.connect(ac.fxSum);
+    level.gain.value = b.volume;
+    if (b.auto?.volume?.length) (ac.jobs ||= []).push((from, when) => schedAuto(level.gain, b.auto.volume, from, when));
+    const mix = () => {
+      const mutedBySoloTrack = !b.solo && tracks.some(t => t.solo && t.sends?.[i] > 0);
+      soloGate.gain.value = b.mute || (buses.some(x => x.solo) && !b.solo) || mutedBySoloTrack ? 0 : 1;
+    };
+    mix();
+    (ac.busMixers ||= []).push(mix);
+    buildChain(ac, b.fx, input, made).connect(level).connect(soloGate);
+    if (window.routeBus) routeBus(ac, b, soloGate); else soloGate.connect(ac.fxSum);
     return input;
   });
 }

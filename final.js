@@ -7,6 +7,7 @@ async function openPath(file) {
   if (/\.truesrs$/i.test(file)) {
     if (!(await safeToLeave())) return;
     const data = await readProject(file);
+    if (typeof window.convertLegacyVideoTracks === 'function') await window.convertLegacyVideoTracks(data);
     for (const c of data.flatMap(t => t.clips)) if (c.file) await getBuffer(c.file);
     stop(); master = data.find(t => t.isMaster) || { volume: 1, fx: [] };
     tracks = data.filter(t => !t.isMaster); cur = 0; head = 0; sel = null; picked.clear(); busView = -1; masterView = false;

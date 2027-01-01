@@ -124,8 +124,12 @@ function syncClockModeButton() {
   const btn = $('clockmode');
   if (!btn) return;
   const isBeats = (prefs().clockMode || 'timecode') === 'beats';
-  btn.textContent = isBeats ? 'BEAT' : 'TC';
+  btn.innerHTML = isBeats
+    ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 3v12.2a3.5 3.5 0 1 1-2-3.16V7l10-2v10.2a3.5 3.5 0 1 1-2-3.16V3z"/></svg>'
+    : '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
   btn.classList.toggle('beats', isBeats);
+  btn.setAttribute('aria-label', isBeats ? 'Switch to Timecode' : 'Switch to Beats');
+  btn.setAttribute('aria-pressed', String(isBeats));
   btn.title = isBeats ? 'Showing Beats (click for Timecode)' : 'Showing Timecode (click for Beats)';
 }
 

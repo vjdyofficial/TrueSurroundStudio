@@ -39,13 +39,51 @@ class StereoImager { // mid/side width on each left/right pair; C and LFE pass t
   setWidth(w) { this.same.forEach(g => g.gain.value = (1 + w) / 2); this.cross.forEach(g => g.gain.value = (1 - w) / 2); }
 }
 const EQ_BANDS = [['lowshelf', 'Low', 100], ['peaking', 'Low mid', 400], ['peaking', 'High mid', 2500], ['highshelf', 'High', 8000]];
+const PARAMETRIC_FILTER_TYPES = new Set(['peaking', 'lowshelf', 'highshelf', 'lowpass', 'highpass', 'notch']);
+const PARAMETRIC_DEFAULT_BANDS = EQ_BANDS.map(([type, name, frequency]) => ({ type, name, frequency, gain: 0, q: 1 }));
 class ParametricEQ {
   constructor(ac, input, output) {
-    let node = input;
-    this.bands = EQ_BANDS.map(([type, name, f]) => { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; node.connect(b); node = b; return b; });
-    node.connect(output);
-    this.bands.forEach((b, i) => { this['f' + i] = v => b.frequency.value = v; this['g' + i] = v => b.gain.value = v; this['q' + i] = v => b.Q.value = v; });
+    this.ac = ac; this.input = input; this.output = output;
+    this.filters = [];
+    this.bands = [];
+    this.setBands(PARAMETRIC_DEFAULT_BANDS);
   }
+  setBands(bands) {
+    this.input.disconnect();
+    this.filters.forEach(filter => filter.disconnect());
+    this.bands = bands.slice(0, 12).map(band => ({
+      type: PARAMETRIC_FILTER_TYPES.has(band.type) ? band.type : 'peaking',
+      frequency: Math.max(20, Math.min(20000, Number(band.frequency) || 1000)),
+      gain: Math.max(-18, Math.min(18, Number(band.gain) || 0)),
+      q: Math.max(0.1, Math.min(10, Number(band.q) || 1))
+    }));
+    this.filters = this.bands.map(band => {
+      const filter = this.ac.createBiquadFilter();
+      filter.type = band.type;
+      filter.frequency.value = band.frequency;
+      filter.gain.value = band.gain;
+      filter.Q.value = band.q;
+      return filter;
+    });
+    let node = this.input;
+    for (const filter of this.filters) { node.connect(filter); node = filter; }
+    node.connect(this.output);
+  }
+  setBand(index, key, value) {
+    const band = this.bands[index], filter = this.filters[index];
+    if (!band || !filter) return;
+    if (key === 'type') band.type = filter.type = value;
+    else if (key === 'frequency') band.frequency = filter.frequency.value = Math.max(20, Math.min(20000, value));
+    else if (key === 'gain') band.gain = filter.gain.value = Math.max(-18, Math.min(18, value));
+    else if (key === 'q') band.q = filter.Q.value = Math.max(0.1, Math.min(10, value));
+  }
+  _legacy(index, key, value) {
+    if (this.bands[index]) this.setBand(index, key, value);
+  }
+  f0(v) { this._legacy(0, 'frequency', v); } g0(v) { this._legacy(0, 'gain', v); } q0(v) { this._legacy(0, 'q', v); }
+  f1(v) { this._legacy(1, 'frequency', v); } g1(v) { this._legacy(1, 'gain', v); } q1(v) { this._legacy(1, 'q', v); }
+  f2(v) { this._legacy(2, 'frequency', v); } g2(v) { this._legacy(2, 'gain', v); } q2(v) { this._legacy(2, 'q', v); }
+  f3(v) { this._legacy(3, 'frequency', v); } g3(v) { this._legacy(3, 'gain', v); } q3(v) { this._legacy(3, 'q', v); }
 }
 class Resampler { // high-frequency harmonic exciter that fills the blank upper band
   constructor(ac, input, output) {
@@ -88,3 +126,49 @@ Object.assign(FX, {
   ParametricEQ: ['', 'ParametricEQ', EQ_BANDS.flatMap(([type, name, f], i) => [['f' + i, name + ' frequency', 20, 20000, f, 'Hz'], ['g' + i, name + ' gain', -18, 18, 0, 'dB'],
     ...(type === 'peaking' ? [['q' + i, name + ' Q', 0.1, 10, 1, '']] : [])])]
 });
+Object.assign(FX, {
+  StereoWidener: ['StereoSuite', 'StereoWidener', [['setWidth', 'Width', 0, 2, 1, 'x']]],
+  StereoImager: ['StereoSuite', 'StereoImager', [['setLowWidth', 'Low width', 0, 2, 1, 'x'], ['setMidWidth', 'Mid width', 0, 2, 1, 'x'], ['setHighWidth', 'High width', 0, 2, 1, 'x']]],
+  MidSideEQ: ['StereoSuite', 'MidSideEQ', [['setMidLow', 'Mid low', -18, 18, 0, 'dB'], ['setMidPresence', 'Mid presence', -18, 18, 0, 'dB'], ['setMidHigh', 'Mid high', -18, 18, 0, 'dB'], ['setSideLow', 'Side low', -18, 18, 0, 'dB'], ['setSidePresence', 'Side presence', -18, 18, 0, 'dB'], ['setSideHigh', 'Side high', -18, 18, 0, 'dB']]],
+  MidSideCompressor: ['StereoSuite', 'MidSideCompressor', [['setMidThreshold', 'Mid threshold', -60, 0, -18, 'dB'], ['setMidRatio', 'Mid ratio', 1, 20, 4, 'x'], ['setSideThreshold', 'Side threshold', -60, 0, -18, 'dB'], ['setSideRatio', 'Side ratio', 1, 20, 4, 'x'], ['setAttack', 'Attack', 0, 1, 0.003, 's'], ['setRelease', 'Release', 0.01, 1, 0.25, 's']]],
+  SideEnhancer: ['StereoSuite', 'SideEnhancer', [['setAmount', 'Enhancement', 0, 1, 0.25, '']]],
+  StereoRotator: ['StereoSuite', 'StereoRotator', [['setAngle', 'Rotation', -45, 45, 0, '°']]],
+  HaasDelay: ['StereoSuite', 'HaasDelay', [['setDelay', 'Delay', 1, 40, 12, 'ms'], ['setMix', 'Mix', 0, 1, 0.5, '%']]],
+  Crossfeed: ['StereoSuite', 'Crossfeed', [['setAmount', 'Crossfeed', 0, 0.5, 0.12, '%']]],
+  BinauralPanner: ['StereoSuite', 'BinauralPanner', [['setAzimuth', 'Azimuth', -180, 180, 0, '°'], ['setElevation', 'Elevation', -45, 90, 0, '°'], ['setMix', 'Mix', 0, 1, 1, '%']]],
+  PhaseRotator: ['StereoSuite', 'PhaseRotator', [['setFrequency', 'Phase center', 20, 20000, 1000, 'Hz']]],
+  StereoCorrelation: ['StereoSuite', 'StereoCorrelation', [['setWidth', 'Width / mono compatibility', 0, 2, 1, 'x']]],
+  Tremolo: ['StereoSuite', 'Tremolo', [['setRate', 'Rate', 0.1, 20, 5, 'Hz'], ['setDepth', 'Depth', 0, 1, 0.5, '%']]],
+  Vibrato: ['StereoSuite', 'Vibrato', [['setRate', 'Rate', 0.1, 12, 5, 'Hz'], ['setDepth', 'Depth', 0, 10, 3, 'ms'], ['setMix', 'Mix', 0, 1, 0.5, '%']]],
+  RingModulator: ['StereoSuite', 'RingModulator', [['setFrequency', 'Carrier', 1, 2000, 440, 'Hz'], ['setMix', 'Mix', 0, 1, 1, '%']]],
+  FrequencyShifter: ['StereoSuite', 'FrequencyShifter', [['setFrequency', 'Shift', -2000, 2000, 100, 'Hz'], ['setMix', 'Mix', 0, 1, 1, '%']]],
+  RotarySpeaker: ['StereoSuite', 'RotarySpeaker', [['setRate', 'Rotation rate', 0.1, 12, 4, 'Hz'], ['setDepth', 'Depth', 0, 1, 0.8, '%']]],
+  AutoPan: ['StereoSuite', 'AutoPan', [['setRate', 'Rate', 0.1, 20, 2, 'Hz'], ['setDepth', 'Depth', 0, 1, 1, '%']]],
+  LeslieSimulator: ['StereoSuite', 'LeslieSimulator', [['setLowRate', 'Rotor rate', 0.1, 8, 0.8, 'Hz'], ['setHighRate', 'Horn rate', 0.1, 12, 6, 'Hz'], ['setDepth', 'Depth', 0, 1, 0.8, '%'] ]]
+});
+const STEREO_FX_TYPES = new Set([
+  'StereoWidener', 'StereoImager', 'MidSideEQ', 'MidSideCompressor', 'SideEnhancer',
+  'StereoRotator', 'HaasDelay', 'Crossfeed', 'BinauralPanner', 'PhaseRotator',
+  'StereoCorrelation', 'Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter',
+  'RotarySpeaker', 'AutoPan', 'LeslieSimulator'
+]);
+const FX_LABELS = {
+  StereoWidener: 'Stereo Widener',
+  StereoImager: 'Stereo Imager',
+  MidSideEQ: 'Mid/Side EQ',
+  MidSideCompressor: 'Mid/Side Compressor',
+  SideEnhancer: 'Side Enhancer',
+  StereoRotator: 'Stereo Rotator',
+  HaasDelay: 'Haas Delay',
+  Crossfeed: 'Crossfeed',
+  BinauralPanner: 'Binaural Panner',
+  PhaseRotator: 'Phase Rotator',
+  StereoCorrelation: 'Stereo Correlation Control',
+  Tremolo: 'Tremolo',
+  Vibrato: 'Vibrato',
+  RingModulator: 'Ring Modulator',
+  FrequencyShifter: 'Frequency Shifter',
+  RotarySpeaker: 'Rotary Speaker',
+  AutoPan: 'Auto-Pan',
+  LeslieSimulator: 'Leslie Simulator'
+};

@@ -48,25 +48,28 @@ async function open() {
   const r = await pick('TrueSurround project', ['truesrs']);
   if (r.canceled) return;
   const data = await readProject(r.filePaths[0]);
+  if (typeof window.convertLegacyVideoTracks === 'function') await window.convertLegacyVideoTracks(data);
   for (const c of data.flatMap(t => t.clips)) if (c.file) await getBuffer(c.file);
   stop(); master = data.find(t => t.isMaster) || { volume: 1, fx: [] };
   $('mvol').value = master.volume; masterView = false; busView = -1; syncTempo(); tracks = data.filter(t => !t.isMaster); cur = 0; sel = null; head = 0; picked.clear(); projectPath = r.filePaths[0]; render(); markSaved();
 }
 async function addFiles(files) {
   let at = head;
-  for (const file of files) {
+  for (const source of files) {
+    const file = typeof source === 'string' ? source : source.file;
     await getBuffer(file);
     const dur = cache.get(file).duration;
-    tracks[cur].clips.push({ file, name: path.basename(file), start: at, offset: 0, dur }); at += dur;
+    const name = typeof source === 'string' ? path.basename(file) : source.name;
+    tracks[cur].clips.push({ file, name, start: at, offset: 0, dur }); at += dur;
   }
   render(); refresh();
 }
-// drop audio files from the file manager
+// Drop audio files and videos with extractable audio from the file manager.
 window.ondragover = e => e.preventDefault();
 window.ondrop = e => {
   e.preventDefault();
   const { webUtils } = require('electron');
-  const files = [...e.dataTransfer.files].map(f => webUtils.getPathForFile(f)).filter(f => /\.(wav|mp3|flac|ogg|m4a)$/i.test(f));
+  const files = [...e.dataTransfer.files].map(f => webUtils.getPathForFile(f)).filter(f => /\.(wav|mp3|flac|ogg|m4a|mp4|mkv|mov|webm|avi|m4v|wmv|flv|mpg|mpeg)$/i.test(f));
   const row = e.target.closest('.track');
   if (row) cur = [...document.querySelectorAll('.track')].indexOf(row);
   if (files.length) run(() => addFiles(files))();

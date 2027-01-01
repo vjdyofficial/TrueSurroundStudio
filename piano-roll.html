@@ -81,14 +81,14 @@
           linear-gradient(90deg, var(--line) 1px, transparent 1px),
           linear-gradient(var(--line) 1px, transparent 1px);
       }
-      #pr_grid .note {
-        position: absolute;
-        height: 11px;
-        background: var(--accent);
-        border-radius: 2px;
-        border-right: 4px solid #0006;
-        box-sizing: border-box;
-        cursor: move;
+      #pr_canvas {
+        position: sticky;
+        left: 44px;
+        top: 0;
+        z-index: 1;
+        display: block;
+        touch-action: none;
+        cursor: crosshair;
       }
       #pr_events {
         background: var(--panel);
@@ -114,13 +114,17 @@
         border: 1px solid var(--line);
         background: var(--bg);
       }
-      #pr_ev_svg {
-        display: block;
+      #pr_ev_content {
+        height: 92px;
       }
-      #pr_ev_svg line { stroke: var(--line); }
-      #pr_ev_svg polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
-      #pr_ev_svg path { fill: var(--accent); cursor: grab; }
-      #pr_ev_svg text { font-size: 9px; fill: var(--muted); }
+      #pr_ev_canvas {
+        position: sticky;
+        left: 0;
+        display: block;
+        height: 92px;
+        touch-action: none;
+        cursor: crosshair;
+      }
       footer {
         display: flex;
         justify-content: space-between;
@@ -164,7 +168,7 @@
 
     <div id="pr_grid_wrap">
       <div id="pr_keys"></div>
-      <div id="pr_grid"></div>
+      <div id="pr_grid"><canvas id="pr_canvas"></canvas></div>
     </div>
 
     <div id="pr_events">
@@ -191,7 +195,7 @@
         </label>
       </div>
       <div id="pr_ev_view">
-        <svg id="pr_ev_svg" height="92"></svg>
+        <div id="pr_ev_content"><canvas id="pr_ev_canvas"></canvas></div>
       </div>
     </div>
 

@@ -120,155 +120,282 @@ function visibleEvents(kind) {
 
 function renderNotes() {
   const grid = $('pr_grid');
-  const maxT = Math.max(state.offset + state.dur, ...state.notes.map(n => n.t + n.d), 4) + 2;
+  const wrap = $('pr_grid_wrap');
+  const canvas = $('pr_canvas');
+  const maxT = state.notes.reduce(
+    (end, n) => Math.max(end, n.t + n.d),
+    Math.max(state.offset + state.dur, 4)
+  ) + 2;
   grid.style.width = `${maxT * W}px`;
   grid.style.height = `${128 * H}px`;
   grid.style.backgroundSize = `${beatSec() * W}px ${H}px`;
-  grid.innerHTML = '';
-
-  const place = (el, n) => {
-    el.style.left = `${n.t * W}px`;
-    el.style.top = `${(127 - n.n) * H}px`;
-    el.style.width = `${Math.max(4, n.d * W)}px`;
-  };
+  const width = Math.max(1, Math.min(wrap.clientWidth - keysEl.offsetWidth, maxT * W));
+  const height = Math.max(1, Math.min(wrap.clientHeight, 128 * H));
+  const dpr = window.devicePixelRatio || 1;
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  if (canvas.width !== Math.ceil(width * dpr) || canvas.height !== Math.ceil(height * dpr)) {
+    canvas.width = Math.ceil(width * dpr);
+    canvas.height = Math.ceil(height * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#789';
+  ctx.strokeStyle = '#0006';
 
   for (const n of visibleNotes()) {
-    const el = document.createElement('div');
-    el.className = 'note';
-    place(el, n);
-    el.onpointerdown = e => {
-      if (e.button !== 0) return;
-      e.stopPropagation();
-      // Shift + Click duplicates the note right after it
-      if (e.shiftKey) {
-        const dup = { ...n, t: snap(n.t + n.d) };
-        state.notes.push(dup);
-        ipcRenderer.send('piano-roll-preview', {
-          trackIndex: state.trackIndex,
-          note: dup.n,
-          channel: state.channel,
-          drum: $('pr_drum').checked
-        });
-        renderNotes();
-        renderEvents();
-        pushSync();
-        $('pr_status').textContent = `Duplicated note • ${visibleNotes().length} notes on Ch ${state.channel + 1}`;
-        return;
-      }
-      const resize = e.offsetX > el.offsetWidth - 7;
-      const sx = e.clientX, sy = e.clientY;
-      const orig = { ...n };
-      el.setPointerCapture(e.pointerId);
-      ipcRenderer.send('piano-roll-preview', {
-        trackIndex: state.trackIndex,
-        note: n.n,
-        channel: state.channel,
-        drum: $('pr_drum').checked
-      });
-      el.onpointermove = m => {
-        const dt = (m.clientX - sx) / W;
-        if (resize) n.d = Math.max(snapSec() || 0.03, snap(orig.t + orig.d + dt) - n.t);
-        else {
-          n.t = snap(orig.t + dt);
-          n.n = Math.max(0, Math.min(127, orig.n - Math.round((m.clientY - sy) / H)));
-        }
-        place(el, n);
-      };
-      el.onpointerup = () => { el.onpointermove = null; renderEvents(); pushSync(); };
-    };
-    el.oncontextmenu = e => {
-      e.preventDefault();
-      state.notes.splice(state.notes.indexOf(n), 1);
-      el.remove();
-      renderEvents();
-      pushSync();
-    };
-    grid.appendChild(el);
+    const x = n.t * W - wrap.scrollLeft;
+    const y = (127 - n.n) * H - wrap.scrollTop;
+    const noteWidth = Math.max(4, n.d * W);
+    if (x + noteWidth < 0 || x > width || y + 11 < 0 || y > height) continue;
+    ctx.beginPath();
+    ctx.roundRect(x, y, noteWidth, 11, 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x + noteWidth - 2, y + 2);
+    ctx.lineTo(x + noteWidth - 2, y + 9);
+    ctx.stroke();
   }
 }
 
-// Single click on empty grid adds a note
-$('pr_grid').onpointerdown = e => {
-  if (e.button !== 0 || e.target !== $('pr_grid')) return;
-  const n = {
-    t: snap(e.offsetX / W),
-    d: snapSec() || beatSec(),
-    n: 127 - Math.floor(e.offsetY / H),
-    v: 0.8,
-    ch: state.channel,
-    p: 0
-  };
-  state.notes.push(n);
+function noteAt(x, y) {
+  const worldX = x + $('pr_grid_wrap').scrollLeft;
+  const worldY = y + $('pr_grid_wrap').scrollTop;
+  return visibleNotes().slice().reverse().find(n =>
+    worldX >= n.t * W && worldX <= n.t * W + Math.max(4, n.d * W) &&
+    worldY >= (127 - n.n) * H && worldY <= (127 - n.n) * H + 11
+  );
+}
+
+const noteCanvas = $('pr_canvas');
+noteCanvas.onpointerdown = e => {
+  const rect = noteCanvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const n = noteAt(x, y);
+
+  if (e.button === 2) {
+    if (!n) return;
+    e.preventDefault();
+    state.notes.splice(state.notes.indexOf(n), 1);
+    renderNotes();
+    renderEvents();
+    pushSync();
+    return;
+  }
+  if (e.button !== 0) return;
+
+  if (!n) {
+    const wrap = $('pr_grid_wrap');
+    const note = {
+      t: snap((x + wrap.scrollLeft) / W),
+      d: snapSec() || beatSec(),
+      n: Math.max(0, Math.min(127, 127 - Math.floor((y + wrap.scrollTop) / H))),
+      v: 0.8,
+      ch: state.channel,
+      p: 0
+    };
+    state.notes.push(note);
+    ipcRenderer.send('piano-roll-preview', {
+      trackIndex: state.trackIndex,
+      note: note.n,
+      channel: state.channel,
+      drum: $('pr_drum').checked
+    });
+    renderNotes();
+    renderEvents();
+    pushSync();
+    return;
+  }
+
+  if (e.shiftKey) {
+    const dup = { ...n, t: snap(n.t + n.d) };
+    state.notes.push(dup);
+    ipcRenderer.send('piano-roll-preview', {
+      trackIndex: state.trackIndex,
+      note: dup.n,
+      channel: state.channel,
+      drum: $('pr_drum').checked
+    });
+    renderNotes();
+    renderEvents();
+    pushSync();
+    $('pr_status').textContent = `Duplicated note • ${visibleNotes().length} notes on Ch ${state.channel + 1}`;
+    return;
+  }
+
+  const worldX = x + $('pr_grid_wrap').scrollLeft;
+  const resize = worldX - n.t * W > Math.max(4, n.d * W) - 7;
+  const sx = e.clientX, sy = e.clientY;
+  const orig = { ...n };
+  noteCanvas.setPointerCapture(e.pointerId);
   ipcRenderer.send('piano-roll-preview', {
     trackIndex: state.trackIndex,
     note: n.n,
     channel: state.channel,
     drum: $('pr_drum').checked
   });
-  renderNotes();
-  renderEvents();
-  pushSync();
+  noteCanvas.onpointermove = m => {
+    const dt = (m.clientX - sx) / W;
+    if (resize) n.d = Math.max(snapSec() || 0.03, snap(orig.t + orig.d + dt) - n.t);
+    else {
+      n.t = snap(orig.t + dt);
+      n.n = Math.max(0, Math.min(127, orig.n - Math.round((m.clientY - sy) / H)));
+    }
+    renderNotes();
+  };
+  const finishDrag = () => {
+    noteCanvas.onpointermove = null;
+    noteCanvas.onpointerup = null;
+    noteCanvas.onpointercancel = null;
+    renderEvents();
+    pushSync();
+  };
+  noteCanvas.onpointerup = finishDrag;
+  noteCanvas.onpointercancel = finishDrag;
 };
+
+noteCanvas.oncontextmenu = e => e.preventDefault();
+
+$('pr_grid_wrap').addEventListener('scroll', renderNotes);
+window.addEventListener('resize', renderNotes);
 
 function renderEvents() {
   const kind = $('pr_ev_kind').value;
   const meta = eventMeta(kind);
-  const svg = $('pr_ev_svg');
-  const width = (parseFloat($('pr_grid').style.width) || 1200) + 44;
-  svg.setAttribute('width', width);
+  const view = $('pr_ev_view');
+  const content = $('pr_ev_content');
+  const canvas = $('pr_ev_canvas');
+  const contentWidth = (parseFloat($('pr_grid').style.width) || 1200) + 44;
+  const width = Math.max(1, Math.min(view.clientWidth, contentWidth));
+  const dpr = window.devicePixelRatio || 1;
+  content.style.width = `${contentWidth}px`;
+  canvas.style.width = `${width}px`;
+  if (canvas.width !== Math.ceil(width * dpr) || canvas.height !== Math.ceil(EV_H * dpr)) {
+    canvas.width = Math.ceil(width * dpr);
+    canvas.height = Math.ceil(EV_H * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, EV_H);
 
   const y = v => 8 + (1 - (v - meta.min) / (meta.max - meta.min)) * (EV_H - 16);
   const list = visibleEvents(kind).sort((a, b) => a.t - b.t);
+  const offsetX = view.scrollLeft;
+  const colors = getComputedStyle(document.documentElement);
+  const gridColor = colors.getPropertyValue('--line').trim() || '#555';
+  const accentColor = colors.getPropertyValue('--accent').trim() || '#789';
+  const mutedColor = colors.getPropertyValue('--muted').trim() || '#999';
 
-  const gridLines = [meta.min, meta.mid, meta.max].map(v =>
-    `<line x1="44" x2="100%" y1="${y(v)}" y2="${y(v)}"/><text x="4" y="${y(v) + 3}">${v}</text>`
-  ).join('');
-  const poly = `<polyline points="${list.map(p => `${44 + p.t * W},${y(p.v)}`).join(' ')}"/>`;
+  ctx.strokeStyle = gridColor;
+  ctx.fillStyle = mutedColor;
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.textBaseline = 'alphabetic';
+  for (const value of [meta.min, meta.mid, meta.max]) {
+    const py = y(value);
+    ctx.beginPath();
+    ctx.moveTo(44 - offsetX, py);
+    ctx.lineTo(width, py);
+    ctx.stroke();
+    ctx.fillText(String(value), 4 - offsetX, py + 3);
+  }
+
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 2;
+  if (list.length) {
+    ctx.beginPath();
+    const firstX = 44 + list[0].t * W - offsetX;
+    let py = y(list[0].v);
+    ctx.moveTo(firstX, py);
+    for (let i = 1; i < list.length; i++) {
+      const nextX = 44 + list[i].t * W - offsetX;
+      const nextY = y(list[i].v);
+      ctx.lineTo(nextX, py);
+      ctx.lineTo(nextX, nextY);
+      py = nextY;
+    }
+    ctx.stroke();
+  }
+
   const showVal = kind === 'program' || kind === '0';
-  const diamonds = list.map((p, i) =>
-    `<path data-i="${i}" d="M${44 + p.t * W} ${y(p.v) - 6}l6 6l-6 6l-6-6z"><title>${p.v} @ ${p.t.toFixed(2)}s</title></path>` +
-    (showVal ? `<text x="${53 + p.t * W}" y="${y(p.v) + 3}" style="pointer-events:none">${p.v}</text>` : '')
-  ).join('');
-
-  svg.innerHTML = gridLines + poly + diamonds;
+  ctx.fillStyle = accentColor;
+  for (const p of list) {
+    const px = 44 + p.t * W - offsetX;
+    const py = y(p.v);
+    ctx.beginPath();
+    ctx.moveTo(px, py - 6);
+    ctx.lineTo(px + 6, py);
+    ctx.lineTo(px, py + 6);
+    ctx.lineTo(px - 6, py);
+    ctx.closePath();
+    ctx.fill();
+    if (showVal) {
+      ctx.fillStyle = mutedColor;
+      ctx.fillText(String(p.v), px + 9, py + 3);
+      ctx.fillStyle = accentColor;
+    }
+  }
 
   const read = e => {
-    const r = svg.getBoundingClientRect();
-    const t = snap(Math.max(0, (e.clientX - r.left - 44) / W));
+    const r = canvas.getBoundingClientRect();
+    const t = snap(Math.max(0, (e.clientX - r.left + view.scrollLeft - 44) / W));
     const norm = Math.max(0, Math.min(1, 1 - (e.clientY - r.top - 8) / (EV_H - 16)));
     return { t, v: Math.round(meta.min + norm * (meta.max - meta.min)) };
   };
 
-  svg.onpointerdown = e => {
-    if (e.button !== 0 || e.target.dataset.i === undefined) return;
-    const p = list[Number(e.target.dataset.i)];
+  const eventAt = e => {
+    const r = canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const yAt = e.clientY - r.top;
+    return list.slice().reverse().find(p => {
+      const px = 44 + p.t * W - view.scrollLeft;
+      const py = y(p.v);
+      return Math.abs(x - px) + Math.abs(yAt - py) <= 12;
+    });
+  };
+
+  canvas.onpointerdown = e => {
+    if (e.button !== 0) return;
+    const p = eventAt(e);
     if (!p) return;
-    svg.setPointerCapture(e.pointerId);
-    svg.onpointermove = m => {
+    canvas.setPointerCapture(e.pointerId);
+    canvas.onpointermove = m => {
       const at = read(m);
       if (p.note) p.note.v = Math.max(1, at.v) / 127;
       else { p.t = at.t; p.v = at.v; }
       renderEvents();
     };
-    svg.onpointerup = () => { svg.onpointermove = null; pushSync(); };
+    const finishDrag = () => {
+      canvas.onpointermove = null;
+      canvas.onpointerup = null;
+      canvas.onpointercancel = null;
+      pushSync();
+    };
+    canvas.onpointerup = finishDrag;
+    canvas.onpointercancel = finishDrag;
   };
 
-  svg.ondblclick = e => {
-    if (kind === 'v' || e.target !== svg) return;
+  canvas.ondblclick = e => {
+    if (kind === 'v' || eventAt(e)) return;
     const at = read(e);
     addEventAt(kind, at.t, at.v);
   };
 
-  svg.oncontextmenu = e => {
+  canvas.oncontextmenu = e => {
     e.preventDefault();
-    if (kind === 'v' || e.target.dataset.i === undefined) return;
-    const p = list[Number(e.target.dataset.i)];
+    if (kind === 'v') return;
+    const p = eventAt(e);
     if (!p) return;
     state.cc.splice(state.cc.indexOf(p), 1);
     renderEvents();
     pushSync();
   };
 }
+
+$('pr_ev_view').addEventListener('scroll', renderEvents);
+window.addEventListener('resize', renderEvents);
 
 function addEventAt(kind, t, v) {
   const ch = state.channel;

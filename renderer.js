@@ -8,6 +8,17 @@ const PAIRS = [[0, 'L / R (1-2)'], [2, 'C / LFE (3-4)'], [4, 'BL / BR (5-6)'], [
 const CH = ['L', 'R', 'C', 'LFE', 'BL', 'BR', 'SL', 'SR'];
 const POS = [[-1, 1], [1, 1], [0, 1], null, [-1, -1], [1, -1], [-1, 0], [1, 0]];
 const ctx = new AudioContext({ latencyHint: 'balanced' }), cache = new Map(); // bigger buffer, fewer underruns
+const reverseBuffers = new WeakMap();
+function reverseBuffer(buffer) {
+  if (!reverseBuffers.has(buffer)) {
+    const reversed = ctx.createBuffer(buffer.numberOfChannels, buffer.length, buffer.sampleRate);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      reversed.copyToChannel(buffer.getChannelData(channel).slice().reverse(), channel);
+    }
+    reverseBuffers.set(buffer, reversed);
+  }
+  return reverseBuffers.get(buffer);
+}
 let multi = ctx.destination.maxChannelCount >= 8;
 if (multi) { ctx.destination.channelCount = 8; ctx.destination.channelInterpretation = 'discrete'; }
 let trackKind = t => {
@@ -53,7 +64,35 @@ function gains(t) {
 }
 
 async function getBuffer(file) {
-  if (!cache.has(file)) cache.set(file, await ctx.decodeAudioData(new Uint8Array(await fs.promises.readFile(file)).buffer));
+  if (cache.has(file)) return cache.get(file);
+  const bytes = await fs.promises.readFile(file);
+  try {
+    const data = new Uint8Array(bytes);
+    const buffer = await ctx.decodeAudioData(data.buffer);
+    cache.set(file, buffer);
+    return buffer;
+  } catch (decodeError) {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'decode-audio-'));
+    try {
+      const wav = path.join(dir, 'decoded.wav');
+      await new Promise((resolve, reject) => execFile(ffmpeg, ['-y', '-i', file, '-map', '0:a:0', '-vn', '-c:a', 'pcm_f32le', wav],
+        { windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+        (error, _stdout, stderr) => {
+          if (!error) return resolve();
+          const details = stderr.trim().split(/\r?\n/).at(-1);
+          reject(new Error(details || error.message));
+        }));
+      const pcm = await fs.promises.readFile(wav);
+      const data = pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength);
+      const buffer = await ctx.decodeAudioData(data);
+      cache.set(file, buffer);
+      return buffer;
+    } catch (fallbackError) {
+      throw new Error(`Could not decode ${path.basename(file)}: ${decodeError.message}; FFmpeg fallback failed: ${fallbackError.message}`);
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 // 8 channel bus, folded to stereo when needed
@@ -69,10 +108,10 @@ function makeBus(ac, stereo, made, live) {
 }
 
 async function schedule(ac, from, stereo, live) {
+  const reverse = live && reversePlayback;
   const nodes = [], cleanups = [], mixers = [], made = new Map(), ready = tracker(ac), bus = makeBus(ac, stereo, made, live), sendTo = buildBuses(ac, made);
-  const solo = tracks.some(t => t.solo);
   // Live playback plays SoundFont MIDI note-by-note in real time; offline export still renders fully
-  if (!live) await prepareMidi();
+  if (!live || reverse) await prepareMidi();
   await prepareShifts();
   for (const t of tracks) for (const i of t.fx || []) i.values ||= {};
   const starts = [];
@@ -104,7 +143,11 @@ async function schedule(ac, from, stereo, live) {
       if (!t.sends?.[i]) return;
       const send = ac.createGain(); send.gain.value = t.sends[i];
       if (master.buses[i].raw) { // before volume and pan; mute and solo still apply
-        if (t.mute || (tracks.some(x => x.solo) && !t.solo)) send.gain.value = 0;
+        const mixSend = () => {
+          send.gain.value = t.mute || (anyTrackSolo() && !trackIsSolo(t)) ? 0 : t.sends[i];
+        };
+        mixSend();
+        mixers.push(mixSend);
         av.connect(send).connect(node);
       } else post.connect(send).connect(node);
     });
@@ -126,31 +169,43 @@ async function schedule(ac, from, stereo, live) {
       const p = ac.createStereoPanner(), s = ac.createChannelSplitter(2);
       direct.connect(p).connect(s); s.connect(bus, 0, 0); s.connect(bus, 1, 1);
       apply = () => { if (!points(t, 'pan').length) p.pan.value = t.pan; };
-      if (points(t, 'pan').length) starts.push(() => schedAuto(p.pan, points(t, 'pan'), from, when));
+      if (points(t, 'pan').length) starts.push(() => (reverse ? schedAutoReverse : schedAuto)(p.pan, points(t, 'pan'), from, when));
     } else {
       vol.channelCount = 1; vol.channelCountMode = 'explicit';
       const g = CH.map((_, i) => { const n = ac.createGain(); direct.connect(n).connect(bus, 0, i); return n; });
       apply = () => gains(t).forEach((v, i) => g[i].gain.value = v);
     }
-    const mix = () => { apply(); vol.gain.value = t.mute || (tracks.some(x => x.solo) && !t.solo) ? 0 : points(t, 'volume').length ? 1 : t.volume; };
-    if (points(t, 'volume').length) starts.push(() => schedAuto(av.gain, points(t, 'volume'), from, when));
+    const mix = () => {
+      apply();
+      vol.gain.value = t.mute || (anyTrackSolo() && !trackIsSolo(t)) ? 0 : points(t, 'volume').length ? 1 : t.volume;
+    };
+    if (points(t, 'volume').length) starts.push(() => (reverse ? schedAutoReverse : schedAuto)(av.gain, points(t, 'volume'), from, when));
     mix(); mixers.push(mix);
     starts.push(() => { for (const c of t.clips) {
-      if (c.start + c.dur <= from) continue;
-      const skip = Math.max(0, from - c.start), at = when + Math.max(0, c.start - from);
+      const clipEnd = c.start + c.dur;
+      if (reverse ? c.start >= from : clipEnd <= from) continue;
+      const skip = reverse ? Math.max(0, clipEnd - from) : Math.max(0, from - c.start);
+      const duration = c.dur - skip;
+      if (duration <= 0) continue;
+      const at = when + Math.max(0, reverse ? from - clipEnd : c.start - from);
+      const playBuffer = buffer => reverse ? reverseBuffer(buffer) : buffer;
+      const playOffset = buffer => reverse ? buffer.duration - c.offset - duration : c.offset + skip;
       if (c.notes && instrumentOf(t) !== 'osc') {
         const key = midiKey(t, c);
         const buf = (c.file && cache.has(c.file)) ? cache.get(c.file) : rendered.get(key);
         if (live && !buf) continue; // un-rendered clips play live via shared synth
         if (!buf) continue;
+        const source = shifted(buf, 1, ratioOf(t));
         const s = ac.createBufferSource();
-        s.buffer = shifted(buf, 1, ratioOf(t)); s.connect(fadeGain(ac, c, input, at, skip));
-        s.start(at, c.offset + skip, c.dur - skip); nodes.push(s);
+        s.buffer = playBuffer(source); s.connect(fadeGain(ac, c, input, at, skip, reverse));
+        s.start(at, playOffset(source), duration); nodes.push(s);
       } else if (c.notes) {
-        const lo = c.offset + skip, hi = c.offset + c.dur;
+        const lo = c.offset, hi = c.offset + duration;
         for (const n of c.notes) {
           if (n.t + n.d <= lo || n.t >= hi) continue;
-          const a = at + Math.max(0, n.t - lo), z = at + Math.min(hi, n.t + n.d) - lo;
+          const noteStart = Math.max(lo, n.t), noteEnd = Math.min(hi, n.t + n.d);
+          const a = at + (reverse ? hi - noteEnd : noteStart - lo);
+          const z = at + (reverse ? hi - noteStart : noteEnd - lo);
           const o = ac.createOscillator(), e = ac.createGain(), peak = n.v * 0.25;
           const top = Math.min(a + t.attack, z);
           o.frequency.value = (t.tune || 440) * 2 ** ((t.pitch || 0) / 12) * 2 ** ((n.n - 69) / 12);
@@ -166,16 +221,17 @@ async function schedule(ac, from, stereo, live) {
           }
         }
       } else {
+        const source = shifted(sourceOf(c), c.speed || 1, ratioOf(t) * speedPitchRatio(c));
         const s = ac.createBufferSource();
-        s.buffer = shifted(sourceOf(c), c.speed || 1, ratioOf(t));
-        const faded = fadeGain(ac, c, input, at, Math.max(0, from - c.start));
+        s.buffer = playBuffer(source);
+        const faded = fadeGain(ac, c, input, at, skip, reverse);
         if (!t.in || t.in === 'auto') s.connect(faded);
         else {
           const picks = t.in.split('-').map(n => n - 1);
           const split = ac.createChannelSplitter(8), join = ac.createChannelMerger(picks.length);
           s.connect(split); picks.forEach((ch, i) => split.connect(join, ch, i)); join.connect(faded);
         }
-        s.start(at, c.offset + skip, c.dur - skip); nodes.push(s);
+        s.start(at, playOffset(source), duration); nodes.push(s);
       }
     } });
   }
@@ -185,7 +241,7 @@ async function schedule(ac, from, stereo, live) {
   starts.forEach(f => f());
   mixers.push(...(ac.busMixers || []).splice(0));
   (ac.jobs || []).splice(0).forEach(f => f(from, when));
-  if (points(master, 'volume').length && !(live && recorder)) schedAuto(ac.masterOut.gain, points(master, 'volume'), from, when);
+  if (points(master, 'volume').length && !(live && recorder)) (reverse ? schedAutoReverse : schedAuto)(ac.masterOut.gain, points(master, 'volume'), from, when);
   return { out: ac.masterOut, when, bus, nodes, cleanups, mixers, made, ready };
 }
 
@@ -232,7 +288,7 @@ function parseMidi(b) {
   return out;
 }
 
-let token = 0;
+let token = 0, reversePlayback = false, schedulingPlayback = false;
 function free(p) {
   p.cleanups?.forEach(fn => { try { fn(); } catch {} });
   p.nodes.forEach(n => n.stop()); p.bus.disconnect(); p.out?.disconnect();
@@ -240,23 +296,34 @@ function free(p) {
 }
 function playLabel(on) { $('play').innerHTML = on ? '❚❚ Pause' : '▶ Play'; }
 function stop() {
-  token++; playLabel(false);
+  token++; schedulingPlayback = false; playLabel(false);
   if (!playing) return;
   free(playing); playing = null;
 }
 async function play() {
-  stop(); const mine = token; await ctx.resume();
-  if (head >= end() && !recorder) head = 0;
-  const from = head, me = await schedule(ctx, from, !multi, true);
-  if (mine !== token) return free(me);
-  playing = me; playLabel(true);
-  requestAnimationFrame(function tick() {
-    if (playing !== me) return;
-    head = from + Math.max(0, ctx.currentTime - me.when);
-    if (head >= end() && !recorder) stop();
-    moveHead();
-    if (playing) requestAnimationFrame(tick);
-  });
+  stop(); const mine = token;
+  schedulingPlayback = true;
+  try {
+    await ctx.resume();
+    if (reversePlayback && head <= 0) head = looping && range ? range[1] : end();
+    else if (!reversePlayback && head >= end() && !recorder) head = 0;
+    const from = head, me = await schedule(ctx, from, !multi, true);
+    if (mine !== token) return free(me);
+    playing = me; playLabel(true);
+    requestAnimationFrame(function tick() {
+      if (playing !== me) return;
+      const elapsed = Math.max(0, ctx.currentTime - me.when);
+      head = reversePlayback ? Math.max(0, from - elapsed) : from + elapsed;
+      if (reversePlayback ? head <= 0 && !recorder : head >= end() && !recorder) {
+        head = reversePlayback ? 0 : end();
+        stop();
+      }
+      moveHead();
+      if (playing) requestAnimationFrame(tick);
+    });
+  } finally {
+    if (mine === token) schedulingPlayback = false;
+  }
 }
 let _playEls = [], _lastStatusAt = 0;
 function cachePlayEls() { _playEls = [...document.querySelectorAll('.play')]; }
@@ -475,7 +542,7 @@ function render() {
     x.className = 'deltrack'; x.textContent = '×'; x.title = 'Delete track';
     x.onclick = e => { e.stopPropagation(); if (!t.clips.length || confirm('Delete this track and its clips?')) removeTrack(i); };
     const auto = h.appendChild(document.createElement('button'));
-    auto.textContent = 'A'; auto.title = 'Automation: volume, pan, hidden'; auto.className = t.lane ? 'on' : '';
+    auto.textContent = 'A'; auto.title = 'Show/hide added automation lanes'; auto.className = t.lane ? 'on' : '';
     auto.onclick = e => { e.stopPropagation(); t.lane = !t.lane ? 'volume' : t.lane === 'volume' ? 'pan' : ''; render(); };
     h.onclick = e => { cur = i; masterView = false; busView = -1; if (e.target === m) t.mute = !t.mute; if (e.target === s) t.solo = !t.solo; remix(); render(); };
     lane.onpointerdown = e => { if (e.target !== lane) return; const was = playing; stop(); cur = i; head = snapTime(e.offsetX / PX); render(); if (was) play(); };
@@ -535,7 +602,6 @@ function panel() {
   $('side').innerHTML = `<details open>${summary('track', `${meta.label} Track Settings`)}
     <div class="field"><input type="text" id="tname" placeholder="Track ${cur + 1}"><input type="color" id="tcolor"></div>
     ${kind === 'midi' ? '' : `<label>Input routing <select id="tin"></select></label><small id="chinfo"></small>`}
-    <label>Pitch shift <output style="float:right">${t.pitch} st</output><input type="range" data-k="pitch" data-unit="st" min="-12" max="12" step="1" value="${t.pitch}"></label>
     <label>Tuning (A4) <output style="float:right">${t.tune} Hz</output><input type="range" data-k="tune" data-unit="Hz" min="415" max="465" step="1" value="${t.tune}"></label></details><details open>${summary('output', `Output, Track ${cur + 1}`)}${slider('volume', 'Volume', 0, 1.5)}
     ${select('mode', 'Routing', routingChoices)}
     ${t.mode === 'pan' ? slider('pan', 'Pan', -1, 1) : ''}
@@ -553,10 +619,10 @@ function panel() {
       if (typeof syncTrackHeader === 'function') syncTrackHeader(cur);
     }
     if (k === 'mode' || k === 'pair' || k === 'wave' || k === 'attack' || k === 'release') { const was = playing; stop(); if (k === 'mode') panel(); if (was) play(); }
-    else if (k === 'pitch' || k === 'tune') el.previousElementSibling.textContent = t[k] + ' ' + el.dataset.unit;
+    else if (k === 'tune') el.previousElementSibling.textContent = t[k] + ' ' + el.dataset.unit;
     else remix();
   });
-  $('side').querySelectorAll('[data-k=pitch],[data-k=tune]').forEach(el => el.onchange = refresh);
+  $('side').querySelectorAll('[data-k=tune]').forEach(el => el.onchange = refresh);
   if ($('tin')) {
     const count = Math.max(0, ...t.clips.filter(c => c.file && cache.has(c.file)).map(c => cache.get(c.file).numberOfChannels));
     $('chinfo').textContent = count ? `Source has ${count} channel(s)` : `Expects ${meta.label.toLowerCase()} audio (${meta.channels} ch)`;
@@ -653,23 +719,206 @@ const run = f => () => Promise.resolve(f()).catch(e => status('Error: ' + e.mess
 const actions = { zin: () => zoom(1.5), zout: () => zoom(1 / 1.5), snap: () => { snap = !snap; $('snap').classList.toggle('on', snap); }, add: () => { stop(); cur = tracks.push(newTrack()) - 1; render(); }, audio: importAudio, midi: importMidi,
   play, stop, split, del, open, save: () => save(false), export: () => exportMix().finally(() => $('busy').hidden = true) };
 for (const [id, f] of Object.entries(actions)) $(id).onclick = run(f);
+const EQ_FILTER_TYPES = [['peaking', 'Bell'], ['lowshelf', 'Low shelf'], ['highshelf', 'High shelf'], ['lowpass', 'Low-pass'], ['highpass', 'High-pass'], ['notch', 'Notch']];
+let activeParametricEQEditors = [];
+function parametricEQControls(item) {
+  item.values ||= {};
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const sourceBands = Array.isArray(item.values.bands) ? item.values.bands.slice(0, 12) : PARAMETRIC_DEFAULT_BANDS.map((band, i) => ({
+    ...band, frequency: item.values['f' + i] ?? band.frequency, gain: item.values['g' + i] ?? band.gain, q: item.values['q' + i] ?? band.q
+  }));
+  const bands = sourceBands.map(band => ({
+    ...band,
+    type: PARAMETRIC_FILTER_TYPES.has(band.type) ? band.type : 'peaking',
+    frequency: clamp(Number(band.frequency) || 1000, 20, 20000),
+    gain: clamp(Number(band.gain) || 0, -18, 18),
+    q: clamp(Number(band.q) || 1, 0.1, 10)
+  }));
+  let selected = 0, dragging = false;
+  const root = document.createElement('div');
+  root.className = 'peq-editor';
+  root.innerHTML = `<canvas class="peq-graph" aria-label="Parametric EQ frequency response; drag a band point to change frequency and gain"></canvas>
+    <div class="peq-actions"><select data-band-select aria-label="Selected EQ band"></select><button type="button" data-add-band>Add band</button><button type="button" data-remove-band>Remove band</button></div>
+    <label>Filter type<select data-band-type>${EQ_FILTER_TYPES.map(([value, name]) => `<option value="${value}">${name}</option>`).join('')}</select></label>
+    <label>Frequency <output data-frequency-output></output><input type="range" data-frequency min="0" max="1000" step="1"></label>
+    <label>Gain <output data-gain-output></output><input type="range" data-gain min="-18" max="18" step="0.1"></label>
+    <label>Q <output data-q-output></output><input type="range" data-q min="0.1" max="10" step="0.01"></label>`;
+  const canvas = root.querySelector('.peq-graph'), g = canvas.getContext('2d');
+  const bandSelect = root.querySelector('[data-band-select]');
+  const typeSelect = root.querySelector('[data-band-type]');
+  const frequencyInput = root.querySelector('[data-frequency]');
+  const gainInput = root.querySelector('[data-gain]');
+  const qInput = root.querySelector('[data-q]');
+  const frequencyOutput = root.querySelector('[data-frequency-output]');
+  const gainOutput = root.querySelector('[data-gain-output]');
+  const qOutput = root.querySelector('[data-q-output]');
+  const addButton = root.querySelector('[data-add-band]');
+  const removeButton = root.querySelector('[data-remove-band]');
+  const frequencies = Float32Array.from({ length: 256 }, (_, i) => 20 * Math.pow(1000, i / 255));
+  const magnitudes = new Float32Array(frequencies.length), phases = new Float32Array(frequencies.length);
+  const response = new Float32Array(frequencies.length), filters = [];
+  let graphColors;
+  const freqToX = (v, left, width) => left + Math.log(v / 20) / Math.log(1000) * width;
+  const xToFreq = (x, left, width) => 20 * Math.pow(1000, clamp((x - left) / width, 0, 1));
+  const gainToY = (v, top, height) => top + (18 - v) / 36 * height;
+  const yToGain = (y, top, height) => clamp(18 - (y - top) / height * 36, -18, 18);
+  const formatFrequency = value => value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)} kHz` : `${Math.round(value)} Hz`;
+  const persist = () => { item.values.bands = bands.map(band => ({ ...band })); };
+  const liveFX = () => playing?.made.get(item)?.fx;
+  const updateControls = () => {
+    const band = bands[selected];
+    if (bandSelect.options.length !== bands.length) {
+      bandSelect.innerHTML = bands.map((_, i) => `<option value="${i}">Band ${i + 1}</option>`).join('');
+    }
+    bandSelect.value = String(selected);
+    typeSelect.value = band.type;
+    frequencyInput.value = String(Math.round(Math.log(band.frequency / 20) / Math.log(1000) * 1000));
+    gainInput.value = String(band.gain);
+    qInput.value = String(band.q);
+    frequencyOutput.textContent = formatFrequency(band.frequency);
+    gainOutput.textContent = `${band.gain.toFixed(1)} dB`;
+    qOutput.textContent = band.q.toFixed(2);
+    gainInput.disabled = ['lowpass', 'highpass', 'notch'].includes(band.type);
+    addButton.disabled = bands.length >= 12;
+    removeButton.disabled = bands.length <= 1;
+  };
+  const setBandValue = (key, value, redraw = true) => {
+    const band = bands[selected];
+    if (key === 'frequency') band.frequency = clamp(value, 20, 20000);
+    else if (key === 'gain') band.gain = clamp(value, -18, 18);
+    else if (key === 'q') band.q = clamp(value, 0.1, 10);
+    else if (key === 'type') band.type = value;
+    persist();
+    liveFX()?.setBand(selected, key, band[key]);
+    if (redraw) { updateControls(); draw(); }
+  };
+  function draw() {
+    const rect = canvas.getBoundingClientRect(), width = rect.width, height = rect.height;
+    if (!width || !height) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const left = 34, right = 8, top = 8, bottom = 20, plotW = width - left - right, plotH = height - top - bottom;
+    if (!graphColors) {
+      const probe = document.body.appendChild(document.createElement('span'));
+      probe.style.cssText = 'position:fixed;visibility:hidden;color:var(--accent)';
+      graphColors = { text: getComputedStyle(canvas).color || '#ddd', accent: getComputedStyle(probe).color || '#7aa2ff' };
+      probe.remove();
+    }
+    const { text, accent } = graphColors;
+    g.clearRect(0, 0, width, height);
+    g.font = '10px sans-serif'; g.textBaseline = 'middle';
+    for (const db of [-18, -12, -6, 0, 6, 12, 18]) {
+      const y = gainToY(db, top, plotH);
+      g.beginPath(); g.globalAlpha = db === 0 ? 0.55 : 0.18; g.strokeStyle = text; g.moveTo(left, y); g.lineTo(left + plotW, y); g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = text; g.textAlign = 'right'; g.fillText(String(db), left - 5, y);
+    }
+    for (const [frequency, label] of [[20, '20'], [100, '100'], [1000, '1k'], [10000, '10k'], [20000, '20k']]) {
+      const x = freqToX(frequency, left, plotW);
+      g.beginPath(); g.globalAlpha = 0.18; g.strokeStyle = text; g.moveTo(x, top); g.lineTo(x, top + plotH); g.stroke(); g.globalAlpha = 1;
+      g.fillStyle = text; g.textAlign = frequency === 20 ? 'left' : frequency === 20000 ? 'right' : 'center'; g.fillText(label, x, height - 9);
+    }
+    response.fill(0);
+    bands.forEach((band, i) => {
+      const filter = filters[i] ||= ctx.createBiquadFilter();
+      filter.type = band.type; filter.frequency.value = band.frequency; filter.gain.value = band.gain; filter.Q.value = band.q;
+      filter.getFrequencyResponse(frequencies, magnitudes, phases);
+      for (let j = 0; j < response.length; j++) response[j] += 20 * Math.log10(Math.max(magnitudes[j], 1e-8));
+    });
+    g.beginPath();
+    response.forEach((db, i) => {
+      const x = left + i / (response.length - 1) * plotW, y = gainToY(clamp(db, -18, 18), top, plotH);
+      if (!i) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    g.strokeStyle = accent; g.lineWidth = 2; g.stroke();
+    bands.forEach((band, i) => {
+      const x = freqToX(band.frequency, left, plotW), y = gainToY(band.gain, top, plotH);
+      g.beginPath(); g.arc(x, y, i === selected ? 6 : 4, 0, Math.PI * 2);
+      g.fillStyle = i === selected ? accent : text; g.fill();
+      g.lineWidth = 1.5; g.strokeStyle = text; g.stroke();
+    });
+  }
+  const pointerPosition = event => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  canvas.onpointerdown = event => {
+    const { x, y } = pointerPosition(event), width = canvas.clientWidth, height = canvas.clientHeight;
+    const left = 34, top = 8, plotW = width - 42, plotH = height - 28;
+    let nearest = -1, distance = 20;
+    bands.forEach((band, i) => {
+      const d = Math.hypot(freqToX(band.frequency, left, plotW) - x, gainToY(band.gain, top, plotH) - y);
+      if (d < distance) { nearest = i; distance = d; }
+    });
+    if (nearest < 0) return;
+    selected = nearest; dragging = true; canvas.setPointerCapture(event.pointerId);
+    updateControls(); draw(); event.preventDefault();
+  };
+  canvas.onpointermove = event => {
+    if (!dragging) return;
+    const { x, y } = pointerPosition(event), left = 34, top = 8, plotW = canvas.clientWidth - 42, plotH = canvas.clientHeight - 28;
+    setBandValue('frequency', xToFreq(x, left, plotW), false);
+    setBandValue('gain', yToGain(y, top, plotH), false);
+    updateControls(); draw();
+  };
+  canvas.onpointerup = canvas.onpointercancel = () => { dragging = false; };
+  bandSelect.onchange = () => { selected = Number(bandSelect.value); updateControls(); draw(); };
+  typeSelect.onchange = () => setBandValue('type', typeSelect.value);
+  frequencyInput.oninput = () => setBandValue('frequency', xToFreq(Number(frequencyInput.value), 0, 1000));
+  gainInput.oninput = () => setBandValue('gain', Number(gainInput.value));
+  qInput.oninput = () => setBandValue('q', Number(qInput.value));
+  addButton.onclick = () => {
+    if (bands.length >= 12) return;
+    bands.push({ type: 'peaking', frequency: 1000, gain: 0, q: 1 });
+    selected = bands.length - 1; persist(); liveFX()?.setBands(item.values.bands); updateControls(); draw();
+  };
+  removeButton.onclick = () => {
+    if (bands.length <= 1) return;
+    bands.splice(selected, 1); selected = Math.min(selected, bands.length - 1);
+    persist(); liveFX()?.setBands(item.values.bands); updateControls(); draw();
+  };
+  updateControls();
+  const observer = new ResizeObserver(draw);
+  observer.observe(canvas);
+  return { element: root, draw, dispose: () => observer.disconnect() };
+}
 function rack() {
+  activeParametricEQEditors.forEach(editor => editor.dispose());
+  activeParametricEQEditors = [];
   renderBuses();
   const t = busView >= 0 ? master.buses[busView] : masterView ? master : tracks[cur], box = $('rack');
   t.fx ||= [];
-  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option>${Object.keys(FX).filter(n => n !== 'A4Tuning').map(n => `<option>${n}</option>`).join('')}</select>`;
+  const effectName = name => FX_LABELS[name] || name;
+  const groupedFx = [
+    ['Stereo & spatial', ['StereoWidener', 'StereoImager', 'MidSideEQ', 'MidSideCompressor', 'SideEnhancer', 'StereoRotator', 'HaasDelay', 'Crossfeed', 'BinauralPanner', 'PhaseRotator', 'StereoCorrelation']],
+    ['Modulation & movement', ['Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter', 'RotarySpeaker', 'AutoPan', 'LeslieSimulator']]
+  ];
+  const groupedTypes = new Set(groupedFx.flatMap(([, types]) => types));
+  const options = Object.keys(FX).filter(n => n !== 'A4Tuning' && !groupedTypes.has(n))
+    .map(n => `<option value="${n}">${effectName(n)}</option>`).join('');
+  const sections = groupedFx.map(([label, types]) =>
+    `<optgroup label="${label}">${types.filter(n => FX[n]).map(n => `<option value="${n}">${effectName(n)}</option>`).join('')}</optgroup>`).join('');
+  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option><optgroup label="Effects">${options}</optgroup>${sections}</select>`;
   const restart = () => { const was = playing; stop(); rack(); if (was) run(play)(); };
   $('addfx').onchange = e => { t.fx.push({ type: e.target.value, values: {} }); restart(); };
   t.fx.forEach((item, i) => {
     const d = document.createElement('details');
     d.open = true;
-    d.innerHTML = `${summary('effect', item.type)}` + FX[item.type][2].map(([k, label, min, max, def, unit]) => {
+    const eqEditor = item.type === 'ParametricEQ' ? parametricEQControls(item) : null;
+    d.innerHTML = `${summary('effect', effectName(item.type))}`;
+    if (eqEditor) {
+      d.appendChild(eqEditor.element);
+      activeParametricEQEditors.push(eqEditor);
+    } else d.insertAdjacentHTML('beforeend', FX[item.type][2].map(([k, label, min, max, def, unit]) => {
       const v = item.values?.[k] ?? def;
       if (unit === 'shape') return `${label}<div class="shapes">${SHAPES.map((n, s) => `<button data-shape="${s}" title="${n}" class="${s === v ? 'on' : ''}"><svg viewBox="0 0 28 18"><path d="${SHAPE_PATHS[s]}"/></svg></button>`).join('')}</div>`;
       if (unit === 'bool') return `<label>${label}<input type="checkbox" class="switch" data-k="${k}" ${v ? 'checked' : ''}></label>`;
       return `<label>${label}<output style="float:right">${formatParam(v, unit)}</output><input type="range" data-k="${k}" data-unit="${unit || ''}" min="${min}" max="${max}" step="${stepFor(k, min, max)}" value="${v}"></label>`;
-    }).join('') + `<button>${icon('del')} Remove</button>`;
-    d.querySelectorAll('input[type=range]').forEach(el => el.oninput = () => {
+    }).join(''));
+    d.insertAdjacentHTML('beforeend', `<button type="button" data-remove-effect>${icon('del')} Remove</button>`);
+    d.querySelectorAll('input[type=range][data-k]').forEach(el => el.oninput = () => {
       item.values[el.dataset.k] = Number(el.value);
       el.previousElementSibling.textContent = formatParam(Number(el.value), el.dataset.unit);
       const live = playing?.made.get(item);
@@ -686,19 +935,29 @@ function rack() {
       const live = playing?.made.get(item);
       if (live) setParam(live.fx, 'setShape', item.values.setShape);
     });
-    d.querySelector('button:not([data-shape])').onclick = () => { t.fx.splice(i, 1); restart(); };
+    d.querySelector('[data-remove-effect]').onclick = () => { t.fx.splice(i, 1); restart(); };
     box.appendChild(d);
+    eqEditor?.draw();
   });
   if (typeof decorateRackPresets === 'function') decorateRackPresets(t, box);
   if (typeof paintDb === 'function') paintDb(box);
 }
 // Play/Pause keeps the playhead where it is; Stop returns to the start
-actions.toggle = () => playing ? stop() : play();
+actions.toggle = () => playing || schedulingPlayback ? stop() : play();
 $('play').onclick = () => run(actions.toggle)();
+$('reverse').onclick = () => run(toggleReversePlayback)();
 $('stop').onclick = () => { stop(); head = 0; moveHead(); };
+function toggleReversePlayback() {
+  const wasPlaying = !!playing || schedulingPlayback;
+  reversePlayback = !reversePlayback;
+  $('reverse').classList.toggle('on', reversePlayback);
+  $('reverse').setAttribute('aria-pressed', String(reversePlayback));
+  $('reverse').title = reversePlayback ? 'Reverse playback enabled; click for forward' : 'Reverse playback disabled; click for reverse';
+  if (wasPlaying) { stop(); run(play)(); }
+}
 const KEYS = { 'mod+KeyO': 'open', 'mod+Comma': 'settings', KeyR: 'record', 'mod+shift+KeyS': 'saveas', 'mod+KeyC': 'copy', 'mod+KeyV': 'paste', 'mod+KeyS': 'save', 'mod+KeyI': 'audio', 'mod+KeyM': 'midi', 'mod+KeyE': 'export', 'mod+KeyT': 'add',
   'mod+Equal': 'zin', 'mod+Minus': 'zout', Space: 'toggle', Enter: 'stop', KeyS: 'split', Delete: 'del', KeyN: 'snap' };
-const extraCommands = { settings: () => ipcRenderer.send('open-settings'), toggle: () => actions.toggle(), saveas: () => save(true), copy, paste };
+const extraCommands = { settings: () => ipcRenderer.send('open-settings'), toggle: () => actions.toggle(), 'reverse-playback': toggleReversePlayback, saveas: () => save(true), copy, paste };
 const command = id => extraCommands[id] ? run(extraCommands[id])() : $(id)?.click();
 window.onkeydown = e => {
   if (e.target.matches('textarea, select, input:not([type=range]):not([type=checkbox])') || document.querySelector('dialog[open], #roll')) return;

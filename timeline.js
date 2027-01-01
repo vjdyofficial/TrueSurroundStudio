@@ -30,9 +30,15 @@ function form(title, fields) {
   const d = document.body.appendChild(document.createElement('dialog'));
   d.innerHTML = `<form method="dialog"><h4>${title}</h4>${fields.map(([k, label, type]) => `<label>${label} <input name="${k}" type="${type}" step="any"></label>`).join('')}<button value="ok">OK</button> <button value="">Cancel</button></form>`;
   const inputs = [...d.querySelectorAll('input')];
-  inputs.forEach((el, i) => el.value = fields[i][3]);
+  inputs.forEach((el, i) => {
+    if (el.type === 'checkbox') el.checked = !!fields[i][3];
+    else el.value = fields[i][3];
+  });
   d.showModal();
-  return new Promise(done => d.onclose = () => { done(d.returnValue === 'ok' ? Object.fromEntries(inputs.map(el => [el.name, el.value])) : null); d.remove(); });
+  return new Promise(done => d.onclose = () => {
+    done(d.returnValue === 'ok' ? Object.fromEntries(inputs.map(el => [el.name, el.type === 'checkbox' ? el.checked : el.value])) : null);
+    d.remove();
+  });
 }
 
 function row(head, width, height) {

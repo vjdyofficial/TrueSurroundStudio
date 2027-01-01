@@ -223,7 +223,30 @@ body {
     gap: 14px;
     padding: 6px 10px;
     background: var(--panel);
-    border-bottom: 1px solid var(--line)
+    border-bottom: 1px solid var(--line);
+
+    button {
+        box-sizing: border-box;
+        width: 32px !important;
+        height: 32px !important;
+        padding: 4px;
+        border-radius: 6px !important;
+        background: transparent;
+        border: none;
+
+        img, svg {
+            width: 18px !important;
+            height: 18px !important;
+        }
+    }
+
+    button.on {
+        background: var(--accent);
+    }
+
+    #tempo.group {
+        gap: 8px
+    }
 }
 
 #topbar .group {
@@ -236,7 +259,8 @@ body {
     font: 600 22px Inconsolata,monospace;
     background: #234f55;
     color: #dfff93;
-    padding: 2px 14px;
+    padding: 4px 14px;
+    height: 32px !important;
     border-radius: 6px;
     min-width: 120px;
     text-align: center
@@ -532,21 +556,13 @@ dialog {
     font-size: 11px
 }
 
-.autorow svg {
+.autorow .automation-canvas {
+    position: sticky;
+    left: 200px;
+    z-index: 0;
     display: block;
     touch-action: none;
     cursor: crosshair
-}
-
-.autorow polyline {
-    fill: none;
-    stroke: var(--accent);
-    stroke-width: 2
-}
-
-.autorow circle {
-    fill: var(--accent);
-    cursor: grab
 }
 
 .busrow {
@@ -952,6 +968,9 @@ div#roll.big{position:fixed;inset:0;z-index:60}
 #ruler{margin-left:200px}
 .hline{display:flex;align-items:center;gap:6px;min-width:0}.hline svg{flex:none}
 .hline b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+#stage .track .head>.track-title,#stage .track .head>.track-controls{flex-direction:row;align-items:center}
+#stage .track-controls .msa{display:flex;flex-direction:row;align-items:center;gap:2px}
+#stage .track-controls .msa button{flex:none}
 .head .more{border:0;background:none;min-height:18px;min-width:24px;padding:0}.head .deltrack{display:none}
 .head .wide{width:100%;min-height:22px;padding:1px;border:0;background:color-mix(in srgb,var(--text) 18%,transparent)}
 .head input.vol{flex:1;min-width:0;width:auto;margin:0}
@@ -998,9 +1017,10 @@ body.props-hidden #side {
 
 /* timecode/beats toggle button */
 #clockmode {
-    font: 600 11px "Roboto Mono", Inconsolata, monospace;
-    padding: 3px 8px;
-    min-height: 26px;
+    padding: 8px;
+    min-width: 34px;
+    min-height: 34px;
+    flex-shrink: 0;
 }
 #clockmode.beats {
     background: var(--accent);
@@ -1121,71 +1141,47 @@ body.props-hidden #side {
     border-radius: 6px;
 }
 
-/* Video Track & Picture-in-Picture preview */
-#videopip {
-    position: fixed;
-    right: 20px;
-    bottom: 44px;
-    width: 396px;
-    min-width: 220px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    box-shadow: 0 12px 32px #0009;
-    z-index: 70;
-    overflow: hidden;
-    resize: horizontal;
-}
-#videopip[hidden] { display: none; }
-#videopip .pip-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 8px;
-    background: color-mix(in srgb, var(--bg) 70%, var(--panel));
-    border-bottom: 1px solid var(--line);
-    cursor: move;
-    user-select: none;
-}
-#videopip .pip-title {
-    font-size: 12px;
-    font-weight: 600;
-    flex: 1;
-}
-#videopip .pip-res {
-    font: 600 10px "Roboto Mono", monospace;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
-    color: var(--accent);
-}
-#videopip .pip-head button {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 0 4px;
-    border: 0;
-    background: none;
-}
-#videopip .pip-body {
-    position: relative;
-    background: #000;
-    aspect-ratio: 16 / 9;
+#rack .peq-editor {
     display: grid;
-    place-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    width: calc(100% - 12px);
+    min-width: 0;
+
+    label {
+        width: calc(100% - 12px);
+        box-sizing: border-box;
+    }
+
+    select[data-band-type] {
+        max-width: 100px !important;
+    }
 }
-#pip_video {
+#rack .peq-graph {
+    display: block;
+    box-sizing: border-box;
+    width: calc(100% - 12px);
+    height: 160px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--bg) 88%, var(--panel));
+    touch-action: none;
+}
+#rack .peq-actions {
+    display: grid;
+    width: calc(100% - 12px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+}
+#rack .peq-actions select {
+    grid-column: 1 / -1;
+    min-width: 0;
+    box-sizing: border-box;
+}
+#rack .peq-actions button {
     width: 100%;
-    height: 100%;
-    object-fit: contain;
-    background: #000;
-}
-#videopip .pip-empty {
-    position: absolute;
-    color: #999;
-    font-size: 12px;
-    pointer-events: none;
-}
-.clip.video-clip {
-    background: linear-gradient(135deg, #2d3e50, #4b3a66) !important;
-    border-color: #9b82f3 !important;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    font-size: 11px;
 }

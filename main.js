@@ -473,7 +473,6 @@ const menu = [
           item("Stereo Track", null, "add-stereo"),
           item("Multichannel Track (7.1)", null, "add-multi"),
           item("MIDI Track", null, "add-midi-track"),
-          item("Video Track", null, "add-video"),
         ],
       },
       item("Add Effects Track", null, "add-fx-bus"),
@@ -509,6 +508,7 @@ const menu = [
     submenu: [
       item("Play / Pause", "Space", "toggle"),
       item("Stop", "Enter", "stop"),
+      item("Toggle Reverse Playback", null, "reverse-playback"),
       item("Record", "R", "record"),
       sep,
       item("Toggle Loop", "L", "loop"),
@@ -528,7 +528,6 @@ const menu = [
       item("Toggle Timecode / Beats", null, "clockmode"),
       item("Toggle Continuous Scroll", null, "toggle-cscroll"),
       item("Toggle Properties Panel", null, "toggle-props"),
-      item("Toggle Video PiP", null, "toggle-pip"),
       sep,
       {
         label: "Row Size",
@@ -1411,46 +1410,6 @@ ipcMain.on("piano-roll-preview", (_e, payload) => {
 ipcMain.on("piano-roll-transport", (_e, cmd) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("menu", cmd);
-  }
-});
-
-// ---- External Video Picture-in-Picture Window ----
-let videoPipWin = null;
-ipcMain.on("video-pip-open", (_e, show) => {
-  if (show === false) {
-    if (videoPipWin && !videoPipWin.isDestroyed()) videoPipWin.hide();
-    return;
-  }
-  if (videoPipWin && !videoPipWin.isDestroyed()) {
-    videoPipWin.show();
-    videoPipWin.focus();
-    return;
-  }
-  videoPipWin = new BrowserWindow({
-    title: "Video Preview",
-    width: 480,
-    height: 300,
-    minWidth: 260,
-    minHeight: 180,
-    alwaysOnTop: true,
-    icon: path.join(__dirname, "icon.png"),
-    autoHideMenuBar: true,
-    webPreferences: { nodeIntegration: true, contextIsolation: false },
-    show: false,
-  });
-  videoPipWin.removeMenu();
-  videoPipWin.loadFile("video-pip.html");
-  videoPipWin.on("closed", () => {
-    videoPipWin = null;
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("video-pip-closed");
-  });
-  videoPipWin.webContents.once("did-finish-load", () => {
-    videoPipWin.show();
-  });
-});
-ipcMain.on("video-pip-sync", (_e, payload) => {
-  if (videoPipWin && !videoPipWin.isDestroyed() && videoPipWin.isVisible()) {
-    videoPipWin.webContents.send("video-pip-sync", payload);
   }
 });
 

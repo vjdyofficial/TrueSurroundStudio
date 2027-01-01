@@ -56,9 +56,11 @@ function buildChain(ac, list, source, made) {
     node.connect(input);
     let fx;
     const surround = typeof master !== 'undefined' && list === master.fx;
-    if (item.type === 'StereoImager') { // mono is copied to both sides on tracks
+    if (STEREO_FX_TYPES.has(item.type)) {
       input.channelCount = surround ? 8 : 2; input.channelCountMode = 'explicit';
+      output.channelCount = surround ? 8 : 2; output.channelCountMode = 'explicit';
       if (surround) input.channelInterpretation = 'discrete';
+      if (surround) output.channelInterpretation = 'discrete';
     }
     if (item.type === 'NoiseReduction') { fx = new C(ac, output, surround ? 8 : 2); input.connect(fx); }
     else if (item.type === 'PitchShift') { fx = new C(ac); input.connect(fx); fx.connect(output); }
@@ -68,7 +70,18 @@ function buildChain(ac, list, source, made) {
       if (item.type === 'NoiseReduction') await fx.ready;
       if (item.type === 'A4Tuning') await fx.init();
       (fx.Unbypass || fx.unbypass)?.call(fx);
-      for (const p of params) if (item.values[p[0]] !== undefined) setParam(fx, p[0], item.values[p[0]]);
+      if (item.type === 'ParametricEQ') {
+        const values = item.values || {};
+        const bands = Array.isArray(values.bands) ? values.bands : PARAMETRIC_DEFAULT_BANDS.map((band, i) => ({
+          ...band,
+          frequency: values['f' + i] ?? band.frequency,
+          gain: values['g' + i] ?? band.gain,
+          q: values['q' + i] ?? band.q
+        }));
+        fx.setBands(bands);
+      } else {
+        for (const p of params) if (item.values[p[0]] !== undefined) setParam(fx, p[0], item.values[p[0]]);
+      }
       if (item.type === 'Reverb') { clearTimeout(fx.irTimer); await fx.setIR(...(fx.irValues || [.1, 1, 1, .02, 1.5, 1]), document.createElement('canvas')); }
     };
     made.set(item, { fx, start });
@@ -78,7 +91,8 @@ function buildChain(ac, list, source, made) {
 }
 
 const INTEGER = ['enableDelay', 'echoes', 'voices', 'stages', 'setCycleBeats', 'setBpm'];
-const stepFor = (k, min, max) => INTEGER.includes(k) ? 1 : (max - min) > 100 ? 1 : .001;
+const HALF_STEP = ['semitones'];
+const stepFor = (k, min, max) => HALF_STEP.includes(k) ? 0.5 : INTEGER.includes(k) ? 1 : (max - min) > 100 ? 1 : .001;
 function formatParam(v, unit = '') {
   if (unit === 'gain') return v <= 0.001 ? '-60.0 dB' : (20 * Math.log10(v)).toFixed(1) + ' dB';
   if (unit === '%') return Math.round(v * 100) + ' %';
