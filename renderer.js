@@ -52,7 +52,10 @@ function setPropsOpen(open) {
 document.body.classList.add('props-hidden');
 let tracks = [newTrack('stereo')], cur = 0, sel = null, head = 0, playing = null;
 let clock = () => $('clock').textContent = String(Math.floor(head / 60)).padStart(2, '0') + ':' + (head % 60).toFixed(2).padStart(5, '0');
-const status = t => $('status').textContent = t || `${head.toFixed(2)} s | Output: ${multi ? '8 channels' : 'stereo downmix'}`;
+const status = t => {
+  if (t) (/^(Error|Preview):/.test(t) ? console.error : console.log)(t); // also show in DevTools / Developer Console
+  $('status').textContent = t || `${head.toFixed(2)} s | Output: ${multi ? '8 channels' : 'stereo downmix'}`;
+};
 const end = () => Math.max(0, ...tracks.flatMap(t => t.clips.map(c => c.start + c.dur)));
 
 // gains for the 8 channels (surround and specific modes)
@@ -589,7 +592,7 @@ function render() {
 function panel() {
   if (!propsOpen) return;
   const t = tracks[cur];
-  if (!t) return;
+  if (!t) { $('side').innerHTML = ''; return; }
   const kind = trackKind(t), meta = KIND_META[kind];
   const slider = (k, label, min, max) => `<label>${label}<input type="range" data-k="${k}" min="${min}" max="${max}" step="0.01" value="${t[k]}"></label>`;
   const select = (k, label, list) => `<label>${label} <select data-k="${k}">${list.map(([v, n]) => `<option value="${v}" ${t[k] == v ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
@@ -661,6 +664,7 @@ async function importAudio() {
   const r = await pick('Audio', ['wav', 'mp3', 'flac', 'ogg', 'm4a', 'webm', 'aac', 'opus', 'aiff', 'aif', 'aifc', 'caf', 'alac', 'wma', 'mp4', '3gp', 'amr', 'ac3', 'dts', 'dsd', 'pcm']);
   if (r.canceled) return;
   const file = r.filePaths[0]; await getBuffer(file);
+  if (!tracks[cur]) tracks[cur = 0] = newTrack('stereo');
   tracks[cur].clips.push({ file, name: path.basename(file), start: head, offset: 0, dur: cache.get(file).duration });
   render(); refresh();
 }
@@ -694,7 +698,7 @@ async function exportMix() {
   const r = await ipcRenderer.invoke('save', { defaultPath: 'mix.' + f, filters: [{ name: f.toUpperCase(), extensions: [f] }] });
   if (r.canceled) return;
   status('Rendering...'); $('busy').hidden = false;
-  const tail = Math.max(...tracks.map(t => t.release)) + (tracks.some(t => t.fx?.length) || master.fx.length || master.buses?.some(b => b.fx.length) ? 4 : 0);
+  const tail = Math.max(0, ...tracks.map(t => t.release)) + (tracks.some(t => t.fx?.length) || master.fx.length || master.buses?.some(b => b.fx.length) ? 4 : 0);
   const off = new OfflineAudioContext(2, Math.ceil((end() + tail) * ctx.sampleRate), ctx.sampleRate);
   await schedule(off, 0, true, false);
   const wav = toWav(await off.startRendering());
@@ -889,11 +893,12 @@ function rack() {
   activeParametricEQEditors = [];
   renderBuses();
   const t = busView >= 0 ? master.buses[busView] : masterView ? master : tracks[cur], box = $('rack');
+  if (!t) { box.innerHTML = ''; return; }
   t.fx ||= [];
   const effectName = name => FX_LABELS[name] || name;
   const groupedFx = [
-    ['Stereo & spatial', ['StereoWidener', 'StereoImager', 'MidSideEQ', 'MidSideCompressor', 'SideEnhancer', 'StereoRotator', 'HaasDelay', 'Crossfeed', 'BinauralPanner', 'PhaseRotator', 'StereoCorrelation']],
-    ['Modulation & movement', ['Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter', 'RotarySpeaker', 'AutoPan', 'LeslieSimulator']]
+    ['Stereo & spatial', ['Balance', 'StereoWidener', 'StereoImager', 'MidSideEQ', 'MidSideCompressor', 'SideEnhancer', 'StereoRotator', 'HaasDelay', 'Crossfeed', 'BinauralPanner', 'PhaseRotator', 'StereoCorrelation']],
+    ['Modulation & movement', ['Vocoder', 'Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter', 'RotarySpeaker', 'AutoPan', 'LeslieSimulator']]
   ];
   const groupedTypes = new Set(groupedFx.flatMap(([, types]) => types));
   const options = Object.keys(FX).filter(n => n !== 'A4Tuning' && !groupedTypes.has(n))

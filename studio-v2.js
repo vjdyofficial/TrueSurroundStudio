@@ -249,7 +249,7 @@ async function importRawAudio() {
       (err, _so, se) => err ? no(new Error(se?.trim().split('\n').pop() || err.message)) : ok()
     ));
     // If current track is MIDI, create a matching audio track
-    if (trackKind(tracks[cur]) === 'midi') {
+    if (!tracks[cur] || trackKind(tracks[cur]) === 'midi') {
       const k = choice.ch === 1 ? 'mono' : choice.ch <= 2 ? 'stereo' : 'multi';
       cur = tracks.push(newTrack(k)) - 1;
     }

@@ -47,6 +47,60 @@ function tracker(ac) {
   }
   return async () => { await Promise.all(ac.pending); await new Promise(r => setTimeout(r, 30)); };
 }
+// Balance: trims the left group (L, RL, SL) or the right group (R, RR, SR). C and SUB pass untouched.
+// Channel order: L R C LFE RL RR SL SR
+FX.Balance = ['', 'Balance', [['setBalance', 'Balance (left / right)', -1, 1, 0, '']]];
+classes.Balance = class {
+  constructor(ac, input, output) {
+    this.ac = ac;
+    const split = ac.createChannelSplitter(8), merge = ac.createChannelMerger(8);
+    const gains = Array.from({ length: 8 }, (_, i) => {
+      const g = ac.createGain();
+      split.connect(g, i); g.connect(merge, 0, i);
+      return g;
+    });
+    this.left = [0, 4, 6].map(i => gains[i]);
+    this.right = [1, 5, 7].map(i => gains[i]);
+    input.connect(split); merge.connect(output);
+  }
+  setBalance(v) {
+    const b = Math.max(-1, Math.min(1, Number(v) || 0)), t = this.ac.currentTime;
+    for (const g of this.left) g.gain.setTargetAtTime(Math.min(1, 1 - b), t, 0.01);
+    for (const g of this.right) g.gain.setTargetAtTime(Math.min(1, 1 + b), t, 0.01);
+  }
+};
+
+// Vocoder: the input's tone shape drives one sawtooth note (robot voice). Native nodes only, 12 bands.
+FX.Vocoder = ['', 'Vocoder', [['setNote', 'Note (36 = C2, 48 = C3)', 24, 72, 45, ''], ['setResponse', 'Response (Hz)', 5, 60, 25, ''], ['setMix', 'Mix', 0, 1, 1, '%']]];
+classes.Vocoder = class {
+  constructor(ac, input, output) {
+    this.ac = ac;
+    const mono = () => new GainNode(ac, { channelCount: 1, channelCountMode: 'explicit' });
+    const source = mono(), carrier = new OscillatorNode(ac, { type: 'sawtooth', frequency: 110 });
+    this.carrier = carrier;
+    this.dry = ac.createGain(); this.wet = ac.createGain(); this.dry.gain.value = 0;
+    const makeup = new GainNode(ac, { gain: 12 });
+    const abs = Float32Array.from({ length: 257 }, (_, i) => Math.abs(i / 128 - 1));
+    input.connect(source); input.connect(this.dry).connect(output);
+    makeup.connect(this.wet).connect(output);
+    this.followers = [];
+    for (let i = 0; i < 12; i++) {
+      const band = () => new BiquadFilterNode(ac, { type: 'bandpass', frequency: 120 * Math.pow(60, i / 11), Q: 4.5 });
+      const analysis = band(), voice = band(), rectify = new WaveShaperNode(ac, { curve: abs });
+      const follow = new BiquadFilterNode(ac, { type: 'lowpass', frequency: 25, Q: -3 });
+      const level = new GainNode(ac, { gain: 0 });
+      source.connect(analysis).connect(rectify).connect(follow).connect(level.gain);
+      carrier.connect(voice).connect(level).connect(makeup);
+      this.followers.push(follow);
+    }
+    carrier.start();
+  }
+  setNote(n) { this.carrier.frequency.setTargetAtTime(440 * Math.pow(2, (Math.round(n) - 69) / 12), this.ac.currentTime, 0.01); }
+  setResponse(hz) { for (const f of this.followers) f.frequency.value = hz; }
+  setMix(m) { this.wet.gain.value = m; this.dry.gain.value = 1 - m; }
+  destroy() { try { this.carrier.stop(); } catch {} this.carrier.disconnect(); }
+};
+
 function buildChain(ac, list, source, made) {
   let node = source;
   for (const item of list) {
@@ -62,6 +116,8 @@ function buildChain(ac, list, source, made) {
       if (surround) input.channelInterpretation = 'discrete';
       if (surround) output.channelInterpretation = 'discrete';
     }
+    // a mono source feeds both sides, so balance has something on the right
+    if (item.type === 'Balance' && source.channelCountMode === 'explicit' && source.channelCount === 1) { input.channelCount = 2; input.channelCountMode = 'explicit'; }
     if (item.type === 'NoiseReduction') { fx = new C(ac, output, surround ? 8 : 2); input.connect(fx); }
     else if (item.type === 'PitchShift') { fx = new C(ac); input.connect(fx); fx.connect(output); }
     else if (item.type === 'ReverseStereo') { fx = new C(ac, 2); input.connect(fx.input); fx.connect(output); fx.reverse(true); }

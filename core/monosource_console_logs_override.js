@@ -33,33 +33,36 @@ function sendLog(event, args) {
   });
 }
 
-// override console methods
-console.log = (...args) => {
-  sendLog("log", args);
-  originalConsole.log(...args);
-};
+// log-forward.js already forwards in windows that load it; only override elsewhere.
+if (!window.__logForwarding) {
+  // override console methods
+  console.log = (...args) => {
+    sendLog("log", args);
+    originalConsole.log(...args);
+  };
 
-console.warn = (...args) => {
-  sendLog("warn", args);
-  originalConsole.warn(...args);
-};
+  console.warn = (...args) => {
+    sendLog("warn", args);
+    originalConsole.warn(...args);
+  };
 
-console.error = (...args) => {
-  sendLog("error", args);
-  originalConsole.error(...args);
-};
+  console.error = (...args) => {
+    sendLog("error", args);
+    originalConsole.error(...args);
+  };
 
-console.info = (...args) => {
-  sendLog("info", args);
-  originalConsole.info(...args);
-};
+  console.info = (...args) => {
+    sendLog("info", args);
+    originalConsole.info(...args);
+  };
 
-console.debug = (...args) => {
-  sendLog("debug", args);
-  originalConsole.debug(...args);
-};
+  console.debug = (...args) => {
+    sendLog("debug", args);
+    originalConsole.debug(...args);
+  };
 
-console.clear = (...args) => {
-  sendLog("clear", args);
-  originalConsole.clear(...args);
-};
+  console.clear = (...args) => {
+    sendLog("clear", args);
+    originalConsole.clear(...args);
+  };
+}

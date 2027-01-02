@@ -47,14 +47,12 @@ function schedAuto(param, list, from, when) {
     if (b.t <= from) continue;
     const start = Math.max(from, a.t), duration = b.t - start;
     if (duration <= 0) continue;
-    if (duration < 0.02 || typeof param.setValueCurveAtTime !== 'function') {
-      param.linearRampToValueAtTime(b.v, when + b.t - from);
-      continue;
+    // Linear ramps never overlap; setValueCurveAtTime throws on rounding overlaps.
+    const steps = Math.max(1, Math.min(64, Math.ceil(duration * 100)));
+    for (let n = 1; n <= steps; n++) {
+      const time = start + duration * n / steps;
+      param.linearRampToValueAtTime(evalAutoSegment(a, b, time), when + time - from);
     }
-    const values = Float32Array.from({ length: 64 }, (_, n) =>
-      evalAutoSegment(a, b, start + duration * n / 63)
-    );
-    param.setValueCurveAtTime(values, when + start - from, duration);
   }
 }
 
@@ -84,7 +82,7 @@ function autoRow(t, width, customHeight) {
   const row = document.createElement('div');
   row.className = 'autorow';
   row.style.height = H + 'px';
-  row.innerHTML = `<div class="head">${k} automation</div><div class="lane" style="width:${width}"><canvas class="automation-canvas" title="Click to add or drag a point; drag small curve handles to shape it. Right-click a point to delete it."></canvas><div class="play"></div></div>`;
+  row.innerHTML = `<div class="head">${k} automation</div><div class="lane" style="width:${width}"><canvas class="automation-canvas" title="Click to add or drag a point; drag the middle handle up or down to curve a segment. Right-click a point to delete it."></canvas><div class="play"></div></div>`;
   const canvas = row.querySelector('canvas'), lane = row.querySelector('.lane'), stage = $('stage');
   t.auto ||= {}; const list = t.auto[k] ||= [];
   const y = v => 5 + (max - v) / (max - min) * (H - 10);
@@ -133,39 +131,18 @@ function autoRow(t, width, customHeight) {
     ctx.lineTo(worldWidth - scrollLeft, yAt(list.at(-1).v));
     ctx.stroke();
 
-    ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = grid;
+    // One curvature handle in the middle of each segment.
     for (let i = 1; i < list.length; i++) {
-      const a = list[i - 1], b = list[i], span = b.t - a.t;
-      if (span <= 0) continue;
-      const c = segmentControls(a, b);
-      const out = { t: a.t + span * c.x1, v: c.y1 };
-      const incoming = { t: a.t + span * c.x2, v: c.y2 };
+      const a = list[i - 1], b = list[i];
+      if (b.t <= a.t) continue;
+      const mid = (a.t + b.t) / 2;
       ctx.beginPath();
-      ctx.moveTo(a.t * PX - scrollLeft, yAt(a.v));
-      ctx.lineTo(out.t * PX - scrollLeft, yAt(out.v));
-      ctx.moveTo(b.t * PX - scrollLeft, yAt(b.v));
-      ctx.lineTo(incoming.t * PX - scrollLeft, yAt(incoming.v));
+      ctx.arc(mid * PX - scrollLeft, yAt(evalAutoSegment(a, b, mid)), 4, 0, Math.PI * 2);
+      ctx.fillStyle = panel;
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
-    }
-    ctx.setLineDash([]);
-
-    for (let i = 1; i < list.length; i++) {
-      const a = list[i - 1], b = list[i], span = b.t - a.t;
-      if (span <= 0) continue;
-      const c = segmentControls(a, b);
-      for (const point of [
-        { t: a.t + span * c.x1, v: c.y1 },
-        { t: a.t + span * c.x2, v: c.y2 }
-      ]) {
-        ctx.beginPath();
-        ctx.arc(point.t * PX - scrollLeft, yAt(point.v), 3.5, 0, Math.PI * 2);
-        ctx.fillStyle = panel;
-        ctx.fill();
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
     }
 
     ctx.fillStyle = accent;
@@ -198,48 +175,29 @@ function autoRow(t, width, customHeight) {
   };
   const hitHandle = e => {
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left, yAt = e.clientY - rect.top;
+    const x = e.clientX - rect.left, py = e.clientY - rect.top;
     for (let i = list.length - 1; i > 0; i--) {
-      const a = list[i - 1], b = list[i], span = b.t - a.t;
-      if (span <= 0) continue;
-      const controls = segmentControls(a, b);
-      const out = { t: a.t + span * controls.x1, v: controls.y1 };
-      const incoming = { t: a.t + span * controls.x2, v: controls.y2 };
-      if (Math.hypot(x - (out.t * PX - stage.scrollLeft), yAt - y(out.v)) <= 8) {
-        return { side: 'out', point: a, other: b, value: a.out || out };
-      }
-      if (Math.hypot(x - (incoming.t * PX - stage.scrollLeft), yAt - y(incoming.v)) <= 8) {
-        return { side: 'in', point: b, other: a, value: b.in || incoming };
-      }
+      const a = list[i - 1], b = list[i], mid = (a.t + b.t) / 2;
+      if (b.t <= a.t) continue;
+      if (Math.hypot(x - (mid * PX - stage.scrollLeft), py - y(evalAutoSegment(a, b, mid))) <= 8) return { a, b };
     }
     return null;
+  };
+  // Move the segment's middle to m by shifting both bezier controls equally.
+  const bend = (a, b, m) => {
+    const span = b.t - a.t, rise = b.v - a.v, d = (m - (a.v + b.v) / 2) / 0.75;
+    const fit = v => Math.max(min, Math.min(max, v));
+    a.out = { t: a.t + span / 3, v: fit(a.v + rise / 3 + d) };
+    b.in = { t: a.t + span * 2 / 3, v: fit(a.v + rise * 2 / 3 + d) };
   };
   canvas.onpointerdown = e => {
     if (e.button !== 0) return;
     const curveHandle = hitHandle(e);
-    if (curveHandle) {
-      const { side, point, other } = curveHandle;
-      const span = Math.abs(point.t - other.t);
-      const defaultHandle = side === 'out'
-        ? { t: point.t + span / 3, v: point.v }
-        : { t: point.t - span / 3, v: point.v };
-      const handle = curveHandle.value || defaultHandle;
-      if (side === 'out') point.out = handle;
-      else point.in = handle;
+    if (curveHandle && !hitPoint(e)) {
+      const { a, b } = curveHandle;
       canvas.setPointerCapture(e.pointerId);
       canvas.onpointermove = m => {
-        const at = read(m, false);
-        const start = side === 'out' ? point : other;
-        const end = side === 'out' ? other : point;
-        const segment = end.t - start.t;
-        const minT = side === 'out'
-          ? start.t
-          : (start.out?.t ?? start.t + segment / 3);
-        const maxT = side === 'out'
-          ? (end.in?.t ?? start.t + segment * 2 / 3)
-          : end.t;
-        handle.t = Math.max(minT, Math.min(maxT, at.t));
-        handle.v = at.v;
+        bend(a, b, read(m, false).v);
         paint();
         if (typeof syncAutoSliders === 'function') syncAutoSliders();
       };

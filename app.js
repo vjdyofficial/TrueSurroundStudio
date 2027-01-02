@@ -458,6 +458,7 @@ $('stage').addEventListener('contextmenu', e => {
     ['Quantize 1/4 beat', () => editNotes(n => ({ ...n, t: Math.round(n.t / grid) * grid }))]
   ] : clip ? [] : [['New MIDI clip', () => {
     const start = snapTime((e.clientX - lane.getBoundingClientRect().left) / PX), c = { notes: [], name: 'MIDI', start, offset: 0, dur: tempo().bar * 2 };
+    if (!tracks[cur]) tracks[cur = 0] = newTrack('midi');
     tracks[cur].clips.push(c); render(); pianoRoll(c);
   }]];
   for (const [label, action] of items) {
@@ -750,13 +751,15 @@ function edge(side, trimIt) {
   render(); refresh();
 }
 function duplicateTrack() {
+  if (!tracks[cur]) return;
   const copy = JSON.parse(JSON.stringify(tracks[cur]));
   copy.name = (copy.name || `Track ${cur + 1}`) + ' copy';
   tracks.splice(cur + 1, 0, copy); cur++; render(); refresh();
 }
 function addMidiClip() {
   const c = { notes: [], name: 'MIDI', start: snapTime(head), offset: 0, dur: tempo().bar * 2 };
-  tracks[cur].clips.push(c); render(); pianoRoll(c);
+  if (!tracks[cur]) tracks[cur = 0] = newTrack('midi');
+    tracks[cur].clips.push(c); render(); pianoRoll(c);
 }
 Object.assign(extraCommands, { 'add-midi': addMidiClip, 'dup-track': duplicateTrack,
   'trim-start': () => edge('start', true), 'trim-end': () => edge('end', true), 'move-start': () => edge('start'), 'move-end': () => edge('end') });
@@ -877,7 +880,7 @@ exportMix = async function () {
   d.showModal(); ipcRenderer.send('exporting', true);
   let dir;
   try {
-    const tail = Math.max(...tracks.map(t => t.release)) + 4, seconds = end() + tail;
+    const tail = Math.max(0, ...tracks.map(t => t.release)) + 4, seconds = end() + tail;
     const off = new OfflineAudioContext(8, Math.ceil(seconds * ctx.sampleRate), ctx.sampleRate);
     off.destination.channelInterpretation = 'discrete';
     await unless(schedule(off, 0, false, false));

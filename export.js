@@ -81,7 +81,7 @@ exportMix = async function () {
   const r = await ipcRenderer.invoke('save', { defaultPath: 'mix.' + ext, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
   if (r.canceled) return;
   status('Rendering...'); $('busy').hidden = false; exportState('Exporting: rendering…');
-  const tail = Math.max(...tracks.map(t => t.release)) + 4;
+  const tail = Math.max(0, ...tracks.map(t => t.release)) + 4;
   const off = new OfflineAudioContext(8, Math.ceil((end() + tail) * ctx.sampleRate), ctx.sampleRate);
   off.destination.channelInterpretation = 'discrete';
   await schedule(off, 0, false, false);

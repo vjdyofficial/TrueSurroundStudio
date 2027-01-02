@@ -44,7 +44,7 @@ async function newProject() {
   loadingOverlay(true, 'Creating project…');
   await new Promise(r => setTimeout(r, 600));
   loadingOverlay(false);
-  stop(); tracks = [newTrack()]; master = { volume: 1, fx: [] }; projectPath = null;
+  stop(); tracks = []; master = { volume: 1, fx: [] }; projectPath = null;
   cur = 0; head = 0; sel = null; picked.clear(); busView = -1; masterView = false;
   $('stage').scrollLeft = 0; $('stage').scrollTop = 0;
   $('mvol').value = 1; syncTempo(); render(); resetHistory();

@@ -60,6 +60,7 @@ async function addFiles(files) {
     await getBuffer(file);
     const dur = cache.get(file).duration;
     const name = typeof source === 'string' ? path.basename(file) : source.name;
+    if (!tracks[cur]) tracks[cur = 0] = newTrack('stereo');
     tracks[cur].clips.push({ file, name, start: at, offset: 0, dur }); at += dur;
   }
   render(); refresh();
