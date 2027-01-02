@@ -110,11 +110,18 @@ function makeBus(ac, stereo, made, live) {
   return bus;
 }
 
+// Reversed audio shorter than its clip gives a negative offset: the missing tail becomes silence first.
+function startSource(s, at, offset, duration) {
+  const wait = Math.max(0, -offset);
+  if (duration > wait) s.start(at + wait, Math.max(0, offset), duration - wait);
+}
+
 async function schedule(ac, from, stereo, live) {
   const reverse = live && reversePlayback;
   const nodes = [], cleanups = [], mixers = [], made = new Map(), ready = tracker(ac), bus = makeBus(ac, stereo, made, live), sendTo = buildBuses(ac, made);
   // Live playback plays SoundFont MIDI note-by-note in real time; offline export still renders fully
-  if (!live || reverse) await prepareMidi();
+  // reverse needs audio, so MIDI is rendered before anything is scheduled; a clip that fails is skipped there
+  if (!live || reverse) await prepareMidi(reverse);
   await prepareShifts();
   for (const t of tracks) for (const i of t.fx || []) i.values ||= {};
   const starts = [];
@@ -195,13 +202,13 @@ async function schedule(ac, from, stereo, live) {
       const playOffset = buffer => reverse ? buffer.duration - c.offset - duration : c.offset + skip;
       if (c.notes && instrumentOf(t) !== 'osc') {
         const key = midiKey(t, c);
-        const buf = (c.file && cache.has(c.file)) ? cache.get(c.file) : rendered.get(key);
+        const buf = rendered.get(key) || (c.file && cache.get(c.file));
         if (live && !buf) continue; // un-rendered clips play live via shared synth
         if (!buf) continue;
         const source = shifted(buf, 1, ratioOf(t));
         const s = ac.createBufferSource();
         s.buffer = playBuffer(source); s.connect(fadeGain(ac, c, input, at, skip, reverse));
-        s.start(at, playOffset(source), duration); nodes.push(s);
+        startSource(s, at, playOffset(source), duration); nodes.push(s);
       } else if (c.notes) {
         const lo = c.offset, hi = c.offset + duration;
         for (const n of c.notes) {
@@ -234,7 +241,7 @@ async function schedule(ac, from, stereo, live) {
           const split = ac.createChannelSplitter(8), join = ac.createChannelMerger(picks.length);
           s.connect(split); picks.forEach((ch, i) => split.connect(join, ch, i)); join.connect(faded);
         }
-        s.start(at, playOffset(source), duration); nodes.push(s);
+        startSource(s, at, playOffset(source), duration); nodes.push(s);
       }
     } });
   }
@@ -895,17 +902,21 @@ function rack() {
   const t = busView >= 0 ? master.buses[busView] : masterView ? master : tracks[cur], box = $('rack');
   if (!t) { box.innerHTML = ''; return; }
   t.fx ||= [];
-  const effectName = name => FX_LABELS[name] || name;
+  const effectName = name => FX_LABELS[name] || (name === 'NoiseGate' ? 'Noise Gate' : name === 'Equalizer' ? 'Graphic EQ' : name === 'ParametricEQ' ? 'Parametric EQ' : name === 'Resampler' ? 'TrueAir' : name);
   const groupedFx = [
+    ['Sound Effects Studio Exclusives', ['Virtualizer', 'ReverseStereo', 'Compressor', 'Cutoff', 'Reverb', 'Echo', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'PitchShift', 'NoiseReduction']],
+    ['TrueSurround Exclusives', ['TrueAtmo', 'TrueSound', 'Resampler']],
+    ['Dynamics & levels', ['Gain', 'Imbalance', 'Limiter', 'NoiseGate', 'Saturate', 'Distortion', 'RemoveDCOffset']],
+    ['Frequency', ['ParametricEQ', 'Equalizer', 'Bass', 'Mid', 'Treble']],
     ['Stereo & spatial', ['Balance', 'StereoWidener', 'StereoImager', 'MidSideEQ', 'MidSideCompressor', 'SideEnhancer', 'StereoRotator', 'HaasDelay', 'Crossfeed', 'BinauralPanner', 'PhaseRotator', 'StereoCorrelation']],
-    ['Modulation & movement', ['Vocoder', 'Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter', 'RotarySpeaker', 'AutoPan', 'LeslieSimulator']]
+    ['Modulation & movement', ['VHS', 'Detune', 'Radio', 'Vocoder', 'Tremolo', 'Vibrato', 'RingModulator', 'FrequencyShifter', 'RotarySpeaker', 'AutoPan', 'LeslieSimulator']]
   ];
   const groupedTypes = new Set(groupedFx.flatMap(([, types]) => types));
   const options = Object.keys(FX).filter(n => n !== 'A4Tuning' && !groupedTypes.has(n))
     .map(n => `<option value="${n}">${effectName(n)}</option>`).join('');
   const sections = groupedFx.map(([label, types]) =>
     `<optgroup label="${label}">${types.filter(n => FX[n]).map(n => `<option value="${n}">${effectName(n)}</option>`).join('')}</optgroup>`).join('');
-  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option><optgroup label="Effects">${options}</optgroup>${sections}</select>`;
+  box.innerHTML = `<h4>Effects, ${busView >= 0 ? 'FX ' + (busView + 1) : masterView ? 'Master' : 'track ' + (cur + 1)}</h4><select id="addfx"><option value="">Add effect…</option>${sections}<optgroup label="Other">${options}</optgroup></select>`;
   const restart = () => { const was = playing; stop(); rack(); if (was) run(play)(); };
   $('addfx').onchange = e => { t.fx.push({ type: e.target.value, values: {} }); restart(); };
   t.fx.forEach((item, i) => {
@@ -929,7 +940,7 @@ function rack() {
       const live = playing?.made.get(item);
       if (live) setParam(live.fx, el.dataset.k, Number(el.value));
     });
-    d.querySelectorAll('input[type=checkbox]').forEach(el => el.onchange = () => {
+    d.querySelectorAll('input[type=checkbox][data-k]').forEach(el => el.onchange = () => {
       item.values[el.dataset.k] = +el.checked;
       const live = playing?.made.get(item);
       if (live) setParam(live.fx, el.dataset.k, +el.checked);
@@ -941,6 +952,24 @@ function rack() {
       if (live) setParam(live.fx, 'setShape', item.values.setShape);
     });
     d.querySelector('[data-remove-effect]').onclick = () => { t.fx.splice(i, 1); restart(); };
+    // bypass switch
+    d.querySelector('summary').insertAdjacentHTML('afterend', `<label>Bypass<input type="checkbox" class="switch" data-bypass ${item.bypass ? 'checked' : ''}></label>`);
+    d.querySelector('[data-bypass]').onchange = e => { item.bypass = e.target.checked; restart(); };
+    // drag an effect by its title to change the processing order
+    const title = d.querySelector('summary');
+    title.draggable = true; title.style.cursor = 'grab'; title.title = 'Drag to reorder';
+    title.ondragstart = e => { e.dataTransfer.setData('text/fx-index', String(i)); e.dataTransfer.effectAllowed = 'move'; };
+    const isFx = e => e.dataTransfer.types.includes('text/fx-index');
+    d.ondragover = e => { if (!isFx(e)) return; e.preventDefault(); e.stopPropagation(); d.style.outline = '1px dashed var(--accent, #7af)'; };
+    d.ondragleave = () => d.style.outline = '';
+    d.ondrop = e => {
+      if (!isFx(e)) return;
+      e.preventDefault(); e.stopPropagation(); d.style.outline = '';
+      const from = Number(e.dataTransfer.getData('text/fx-index'));
+      if (from === i || !t.fx[from]) return;
+      t.fx.splice(i, 0, ...t.fx.splice(from, 1));
+      restart();
+    };
     box.appendChild(d);
     eqEditor?.draw();
   });

@@ -326,38 +326,6 @@ button:has(img) span {
     display: none
 }
 
-#side details,#rack details {
-    border: 0;
-    border-top: 1px solid var(--line);
-    padding: 0 0 4px!important
-}
-
-#side summary,#rack summary {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 2px;
-    list-style: none;
-    cursor: pointer
-}
-
-summary::-webkit-details-marker {
-    display: none
-}
-
-summary::after {
-    content: "";
-    margin-left: auto;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: var(--text) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 8l4 4 4-4' fill='none' stroke='%23888' stroke-width='2.5'/%3E%3C/svg%3E")
-}
-
-details[open]>summary::after {
-    transform: rotate(180deg)
-}
-
 #busy {
     position: fixed;
     left: 0;
@@ -860,26 +828,6 @@ output.db {
     display: none
 }
 
-/* same accordion header on both panels: icon, title, round chevron */
-#leftside details {
-    border-top: 1px solid var(--line);
-    padding-bottom: 4px
-}
-
-#leftside summary {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 2px;
-    list-style: none;
-    cursor: pointer
-}
-
-#leftside summary img.tint {
-    width: 18px;
-    height: 18px
-}
-
 dialog td,dialog th {
     text-align: center;
     font-size: 11px;
@@ -960,7 +908,7 @@ div#roll.big{position:fixed;inset:0;z-index:60}
 #rollgrid div.rollhead{position:absolute;top:0;bottom:0;height:auto;width:2px;margin-left:-1px;padding:0;border:0;border-radius:0;background:#ff3b30;box-shadow:0 0 6px #ff3b30;pointer-events:none;cursor:default;z-index:3}
 
 .autorow select[title="Connect to"]{display:none}
-#clock,#barpos,#lread,#hear,output.db{font-family:Inconsolata,monospace!important}
+#clock,#barpos,#lread,#hear,output.db{font-family:'Inconsolata',monospace!important}
 
 /* track headers */
 #stage .track{height:96px}#stage .clip{height:90px}

@@ -489,6 +489,7 @@ const menu = [
       item("Oscillator…", null, "gen-osc"),
       item("Chirp / Sweep…", null, "gen-chirp"),
       item("Silence…", null, "gen-silence"),
+      item("Vinyl Noise…", null, "gen-vinyl"),
       item("DTMF Tone…", null, "gen-dtmf"),
       item("7.1 Channel Test…", null, "gen-test71"),
     ],

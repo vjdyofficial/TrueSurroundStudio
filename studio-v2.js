@@ -314,6 +314,29 @@ async function generateSilence() {
   await addFiles([file]);
 }
 
+async function generateVinyl() {
+  const r = await form('Generate Vinyl Noise', [['len', 'Length (s)', 'number', 30], ['crackle', 'Crackle (0 to 100)', 'number', 50], ['hiss', 'Hiss and rumble (0 to 100)', 'number', 40]]);
+  if (!r) return;
+  const sr = ctx.sampleRate, n = Math.round(Math.max(0.1, Math.min(600, Number(r.len) || 30)) * sr);
+  const amount = v => Math.max(0, Math.min(100, Number(v) || 0)) / 100;
+  const crackle = amount(r.crackle), hiss = amount(r.hiss);
+  const channels = [0, 1].map(() => {
+    const d = new Float32Array(n);
+    let rumble = 0, click = 0;
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      rumble = (rumble + 0.004 * w) / 1.004;
+      if (Math.random() < (crackle * 18) / sr) click = (Math.random() < 0.08 ? 0.6 : 0.18) * (Math.random() < 0.5 ? -1 : 1);
+      click *= 0.93;
+      d[i] = Math.max(-1, Math.min(1, click * crackle + (w * 0.006 + rumble * 0.6) * hiss));
+    }
+    return d;
+  });
+  const file = path.join(os.tmpdir(), `vinyl-${Date.now()}.wav`);
+  await writeFloatWav(channels, sr, file);
+  await addFiles([file]);
+}
+
 const DTMF = {
   '1': [697, 1209], '2': [697, 1336], '3': [697, 1477], 'A': [697, 1633],
   '4': [770, 1209], '5': [770, 1336], '6': [770, 1477], 'B': [770, 1633],
@@ -447,6 +470,7 @@ Object.assign(extraCommands, {
   'import-raw': importRawAudio,
   'gen-chirp': generateChirp,
   'gen-silence': generateSilence,
+  'gen-vinyl': generateVinyl,
   'gen-dtmf': generateDtmf,
   'gen-test71': generateTest71,
   'fx-load-preset': () => loadFxPreset(),

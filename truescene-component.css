@@ -863,7 +863,7 @@ option {
 }
 
 optgroup {
-  padding: 0px;
+  padding: 4px;
   line-height: 1em !important;
 }
 
@@ -1596,24 +1596,62 @@ label {
   }
 }
 
-#panels {
+#panels, #side, #leftside {
   h4 {
     font-weight: bold;
     border-bottom: 1.5px solid;
+    margin-bottom: 8px;
+  }
+
+  .peq-graph {
+    width: calc(100% + 12px) !important;
+    box-sizing: border-box !important;
+  }
+
+  .peq-actions {
+    width: calc(100% + 12px) !important;
+  }
+
+  .peq-editor {
+    label {
+      width: calc(100% + 12px) !important;
+
+      select {
+        min-width: 100px !important;
+      }
+    }
+  }
+
+  .tabs {
+    position: sticky;
+    top: -12px;
+    padding-top: 12px;
+    background: var(--panel);
+    margin-top: -24px;
+    margin-bottom: 24px;
+  }
+
+  #addbus {
+    width: 100%;
   }
 
   details {
+    width: 100%;
+    
     summary {
+      margin-top: 8px;
+      width: 100%;
       display: flex;
       gap: 8px;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
 
       span {
+        flex: 1;
         width: 100%;
       }
 
-      &::after {
+      &::before {
         content: "";
         width: 20px;
         min-width: 20px;
@@ -1627,7 +1665,7 @@ label {
     }
   }
 
-  details[open] summary::after {
+  details[open] summary::before {
     rotate: 180deg;
   }
 }

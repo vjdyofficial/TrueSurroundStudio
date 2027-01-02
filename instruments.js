@@ -258,7 +258,7 @@ async function renderMidiTrack(t) {
 }
 
 // Offline SoundFont rendering (used when exporting)
-async function prepareMidi() {
+async function prepareMidi(skipFailed = false) {
   for (const t of tracks) for (const c of t.clips.filter(c => c.notes)) {
     const sf = instrumentOf(t), key = midiKey(t, c);
     if (sf === 'osc') continue;
@@ -267,7 +267,11 @@ async function prepareMidi() {
       continue;
     }
     if (rendered.has(key)) continue;
-    await renderMidiClip(t, c);
+    try { await renderMidiClip(t, c); }
+    catch (e) {
+      if (!skipFailed) throw e;
+      status(`Error: could not render ${c.name || 'MIDI clip'}: ${e.message}`);
+    }
   }
 }
 
